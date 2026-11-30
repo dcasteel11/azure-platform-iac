@@ -53,3 +53,10 @@ spoke_networks = {
 key_vault_soft_delete_retention_days = 7
 key_vault_purge_protection_enabled   = false
 key_vault_private_endpoint_enabled   = false
+
+# Azure Policy (step 10). Assignments cover the whole subscription, so, like
+# the budget, only dev owns them. Tag policies start in audit mode: check
+# Policy > Compliance in the portal, fix anything untagged, then set this to
+# true so untagged resources are denied.
+policy_enabled               = true
+policy_require_tags_enforced = false

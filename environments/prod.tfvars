@@ -55,3 +55,7 @@ spoke_networks = {
 key_vault_soft_delete_retention_days = 30
 key_vault_purge_protection_enabled   = true
 key_vault_private_endpoint_enabled   = false
+
+# Azure Policy (step 10) is owned by dev (see dev.tfvars). The assignments are
+# subscription-wide, so they already protect prod's resource groups.
+policy_enabled = false

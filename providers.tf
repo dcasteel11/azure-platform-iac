@@ -43,5 +43,6 @@ provider "azurerm" {
     "Microsoft.KeyVault",            # Key Vault (step 9)
     "Microsoft.Network",             # VNets, subnets, NSGs, peering (step 8)
     "Microsoft.OperationalInsights", # Log Analytics workspace (step 7)
+    "Microsoft.PolicyInsights",      # Azure Policy compliance results (step 10)
   ]
 }

@@ -24,7 +24,7 @@ No passwords, client secrets or access keys exist anywhere in the design. GitHub
 | Blob container | `tfstate` | One state file per environment, starting with `platform.dev.tfstate`. Terraform takes a blob lease while it runs, so two runs can never write state at the same time |
 | Entra app registration and service principal | `github-dcasteel11-azure-platform-iac` | The identity GitHub Actions logs in as. It has **no client secret** |
 | Federated credentials | `main-branch`, `pull-requests`, `env-production` | Entra ID only accepts GitHub OIDC tokens whose subject matches exactly: this repo's `main` branch, its pull requests, or its `production` environment. Subjects use GitHub's ID-based format (`repo:<owner>@<owner-id>/<repo>@<repo-id>:...`), so a deleted repo whose name is reused by someone else can never log in |
-| Role assignments | Contributor (subscription), Storage Blob Data Contributor (state account) | What the GitHub identity may do. Contributor can create resources but cannot grant access to anyone else |
+| Role assignments | Contributor, Resource Policy Contributor and Role Based Access Control Administrator with a Key Vault-roles-only condition (subscription), Storage Blob Data Contributor (state account) | What the GitHub identity may do. It can create resources and policy assignments, and can grant only Key Vault roles (see ADR 0011) |
 | Role assignment | Storage Blob Data Contributor (state account) for the subscription owner | Lets the owner run Terraform from Cloud Shell or a laptop against the same state |
 
 The `<suffix>` is four characters derived from the subscription ID, because storage account names must be unique across all of Azure. Subscription, tenant and client IDs are intentionally not written in this repo.
@@ -54,8 +54,9 @@ The `<suffix>` is four characters derived from the subscription ID, because stor
 | `modules/log-analytics/` | Log Analytics workspace per environment in the `core` group (`log-plat-dev-eus-001`), 30 day retention, 0.15 GB daily cap; dev also receives the subscription activity log (see ADR 0008) |
 | `modules/network/` | Hub VNet in `core` and app spoke VNet in `app` per environment, an NSG on every subnet, two-way peering, NSG logs to the workspace (see ADR 0009) |
 | `modules/key-vault/` | Key Vault per environment in `core` with Azure RBAC, firewall deny by default, soft delete, audit log to the workspace, optional private endpoint in the hub (see ADR 0010) |
+| `modules/policy/` | Built-in Azure Policy assignments on the subscription: allowed locations (resources and resource groups), no public IPs on NICs, required tags in audit mode first (see ADR 0011) |
 | `environments/` | `dev.tfvars` and `prod.tfvars`; dev is deployed by the pipeline with state key `platform.dev.tfstate`, prod uses `platform.prod.tfstate` (see ADR 0007) |
-| `docs/decisions/` | Architecture Decision Records 0001 to 0010 |
+| `docs/decisions/` | Architecture Decision Records 0001 to 0011 |
 
 ## Environment topology
 

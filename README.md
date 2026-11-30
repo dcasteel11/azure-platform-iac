@@ -21,7 +21,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Logging (Log Analytics, activity log) | Done |
 | Networking (hub and spoke, NSGs) | Done |
 | Key Vault (RBAC, firewall, audit log) | Done |
-| Azure Policy | Planned |
+| Azure Policy (locations, tags, no public NIC IPs) | Done |
 | Workload and drift detection | Planned |
 
 ## Repository layout
@@ -42,6 +42,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 │   ├── log-analytics/     # workspace, activity log and audit diagnostics, unit tests
 │   ├── network/           # hub and spoke VNets, NSG per subnet, peering, unit tests
 │   ├── key-vault/         # Key Vault with RBAC, firewall, audit log, optional private endpoint, unit tests
+│   ├── policy/            # built-in Azure Policy assignments on the subscription, unit tests
 │   └── budget/            # subscription budget with email alerts, unit tests
 ├── backend.tf             # remote state in Azure Blob Storage (partial config)
 ├── main.tf                # root module that composes the platform
@@ -87,6 +88,10 @@ terraform -chdir=modules/network test
 # unit tests for the key-vault module (mock provider)
 terraform -chdir=modules/key-vault init -backend=false
 terraform -chdir=modules/key-vault test
+
+# unit tests for the policy module (mock provider)
+terraform -chdir=modules/policy init -backend=false
+terraform -chdir=modules/policy test
 ```
 
 To deploy to Azure, first run the one-time [bootstrap](bootstrap/README.md) to create remote state storage and the GitHub OIDC identity. A full walkthrough follows in `docs/getting-started.md` (roadmap step 13).
@@ -124,6 +129,10 @@ Each environment has a small hub-and-spoke network built by [modules/network](mo
 ## Secrets
 
 Each environment has a Key Vault in its `core` group, built by [modules/key-vault](modules/key-vault/), for example `kv-plat-dev-eus<suffix>` (the suffix is 4 characters from a hash of the subscription ID, because vault names are global). Access uses Azure RBAC role assignments, not access policies, and the vault firewall denies every network that is not explicitly allowed. Every secret operation is logged to the workspace. prod keeps deleted secrets for 30 days with purge protection. A private endpoint in the hub is supported but off, because it costs about $8 a month. See [ADR 0010](docs/decisions/0010-key-vault-rbac-and-firewall.md).
+
+## Guardrails (Azure Policy)
+
+[modules/policy](modules/policy/) assigns Microsoft's built-in policies to the subscription, so the rules hold for every request, including ones made in the portal: resources and resource groups only in the platform's region, no public IPs on network interfaces, and the five required tags. Tag rules start in audit mode (they report, they do not block) because Azure creates a few untagged resources itself; turn on `policy_require_tags_enforced` once Policy > Compliance is clean. The pipeline gets Resource Policy Contributor, and Role Based Access Control Administrator limited by a condition to Key Vault roles, so Key Vault access is also granted in code. Assignments are free. See [ADR 0011](docs/decisions/0011-azure-policy-and-delegated-role-assignments.md).
 
 ## Naming and tags
 

@@ -20,7 +20,15 @@ The Azure CLI creates both once. Everything after this is managed by Terraform. 
 | Blob container | `tfstate` | One blob per environment, for example `platform.dev.tfstate` |
 | Entra app and service principal | `github-<owner>-<repo>` | No client secret. Federated credentials only |
 | Federated credentials | `main-branch`, `pull-requests`, `env-production` | Only this repo's main branch, PRs and `production` environment can log in |
-| Role assignments | Contributor (subscription), Storage Blob Data Contributor (state account) | For the GitHub identity. You also get Storage Blob Data Contributor on the state account |
+| Role assignments | Contributor and Resource Policy Contributor (subscription), Role Based Access Control Administrator limited to Key Vault roles (subscription), Storage Blob Data Contributor (state account) | For the GitHub identity. You also get Storage Blob Data Contributor on the state account |
+
+### Why the pipeline has three roles on the subscription
+
+- **Contributor** creates and changes resources but cannot grant access or assign policy.
+- **Resource Policy Contributor** lets Terraform manage the Azure Policy assignments in [modules/policy](../modules/policy/) (step 10).
+- **Role Based Access Control Administrator** lets Terraform grant Key Vault access in code (`key_vault_role_assignments`). On its own this role could grant any role, including Owner, so the script adds an [Azure ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-portal) that only allows granting or removing the built-in Key Vault roles. The script stops if it finds this role assigned without a condition.
+
+Ran the script before step 10? Run it again: it is idempotent and only adds the two new roles. See [ADR 0011](../docs/decisions/0011-azure-policy-and-delegated-role-assignments.md).
 
 The `<suffix>` is 4 characters derived from your subscription ID, because storage account names must be unique across all of Azure. It is the same every run.
 

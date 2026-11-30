@@ -93,7 +93,7 @@ variable "private_endpoint" {
 }
 
 variable "role_assignments" {
-  description = "Optional Key Vault role assignments on this vault, keyed by a short label. Needs a deploy identity that can assign roles (Contributor cannot)."
+  description = "Optional Key Vault role assignments on this vault, keyed by a short label. The deploy identity needs permission to assign roles; the pipeline gets Role Based Access Control Administrator limited to Key Vault roles from the bootstrap."
   type = map(object({
     principal_id         = string
     role_definition_name = string

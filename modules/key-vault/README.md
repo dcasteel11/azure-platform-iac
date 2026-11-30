@@ -89,13 +89,18 @@ module "key_vault" {
 
 The vault starts with **no one** able to read or write secrets, by design. Two things are needed: a role and a network path.
 
-1. **Role.** The pipeline identity only has Contributor, which cannot create role assignments, so `role_assignments` is empty in the pipeline. Grant yourself access once from Cloud Shell (you are Owner):
+1. **Role.** Grant it in code with `role_assignments` (root variable `key_vault_role_assignments`). Since step 10 the bootstrap gives the pipeline Role Based Access Control Administrator with a condition that only allows Key Vault roles, so the pipeline can create these. Object IDs are not written in tfvars; set the `KEY_VAULT_ROLE_ASSIGNMENTS` repository variable instead (Settings > Secrets and variables > Actions > Variables):
 
    ```bash
-   KV_ID=$(az keyvault show --name <vault name> --query id -o tsv)
-   az role assignment create --role "Key Vault Secrets Officer" \
-     --assignee "$(az ad signed-in-user show --query id -o tsv)" --scope "$KV_ID"
+   # your object ID (an identifier, not a secret, but kept out of Git)
+   az ad signed-in-user show --query id -o tsv
    ```
+
+   ```json
+   {"owner":{"principal_id":"<your object id>","role_definition_name":"Key Vault Secrets Officer","principal_type":"User"}}
+   ```
+
+   Locally, pass the same JSON with `export TF_VAR_key_vault_role_assignments='...'`. A role outside the Key Vault list fails at plan time (module validation) and at apply time (the role condition).
 
 2. **Network.** Add your public IP to the firewall for a session and remove it after:
 

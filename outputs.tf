@@ -59,3 +59,8 @@ output "key_vault_uri" {
   description = "URI of the Key Vault, for the Azure CLI and apps."
   value       = module.key_vault.vault_uri
 }
+
+output "policy_assignment_names" {
+  description = "Azure Policy assignments on the subscription (empty in environments where policy_enabled = false)."
+  value       = var.policy_enabled ? module.policy[0].assignment_names : []
+}

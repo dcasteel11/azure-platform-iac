@@ -158,3 +158,30 @@ module "key_vault" {
   diagnostics_enabled        = true
   log_analytics_workspace_id = module.log_analytics.id
 }
+
+# Step 10: Azure Policy guardrails.
+# Built-in policies assigned to the whole subscription: resources and resource
+# groups only in allowed regions, no public IPs on network interfaces, and the
+# naming module's required tags. Tag policies start in audit mode
+# (require_tags_enforced = false): they list untagged resources without
+# blocking anything, because Azure itself creates some untagged resources (for
+# example NetworkWatcherRG). Like the budget, the assignments cover the whole
+# subscription, so only one environment owns them (dev, see tfvars).
+# Assignments are free. See modules/policy/README.md and ADR 0011.
+module "policy" {
+  source = "./modules/policy"
+  count  = var.policy_enabled ? 1 : 0
+
+  subscription_id = data.azurerm_subscription.current.id
+  name_prefix     = var.workload
+
+  # Default: only the platform's own region.
+  allowed_locations = length(var.policy_allowed_locations) > 0 ? var.policy_allowed_locations : [var.location]
+
+  # The same list the naming module puts on every resource, so policy and
+  # tagging can never disagree.
+  required_tag_keys     = module.naming.required_tag_keys
+  require_tags_enforced = var.policy_require_tags_enforced
+
+  deny_nic_public_ip_enabled = true
+}

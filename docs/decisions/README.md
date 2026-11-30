@@ -15,7 +15,8 @@ An ADR captures one significant decision: the context, what was decided, and the
 | [0007](0007-environments-with-tfvars.md) | One root module per environment via tfvars files and separate state keys | Accepted |
 | [0008](0008-log-analytics-free-tier.md) | A Log Analytics workspace per environment, capped inside the free tier | Accepted |
 | [0009](0009-network-module-adapted-from-hub-spoke.md) | A local network module adapted from azure-hub-spoke-terraform | Accepted |
-| [0010](0010-key-vault-rbac-and-firewall.md) | Key Vault per environment with RBAC, a deny-by-default firewall and an optional private endpoint | Accepted |
+| [0010](0010-key-vault-rbac-and-firewall.md) | Key Vault per environment with RBAC, a deny-by-default firewall and an optional private endpoint | Accepted, amended by 0011 |
+| [0011](0011-azure-policy-and-delegated-role-assignments.md) | Built-in Azure Policy assignments in code, and a pipeline that may grant only Key Vault roles | Accepted |
 
 ## Template
 

@@ -17,10 +17,12 @@
 #   4. Entra app + service principal for GitHub Actions, with federated
 #      credentials (OIDC) for the main branch, pull requests and the
 #      "production" environment. No client secret is ever created.
-#   5. Role assignments    Contributor on the subscription and
-#                          Storage Blob Data Contributor on the state account
-#                          for the GitHub identity; Storage Blob Data
-#                          Contributor on the state account for you.
+#   5. Role assignments    For the GitHub identity: Contributor and
+#                          Resource Policy Contributor on the subscription,
+#                          Role Based Access Control Administrator limited by
+#                          a condition to Key Vault roles, and Storage Blob
+#                          Data Contributor on the state account. For you:
+#                          Storage Blob Data Contributor on the state account.
 #
 # Run it in Azure Cloud Shell (Bash), signed in as an Owner of the subscription:
 #   GITHUB_REPO=<owner>/<repo> ./bootstrap/bootstrap.sh
@@ -224,11 +226,72 @@ add_federated_credential "pull-requests" "repo:${SUBJECT_REPO}:pull_request"
 add_federated_credential "env-${GITHUB_ENVIRONMENT}" "repo:${SUBJECT_REPO}:environment:${GITHUB_ENVIRONMENT}"
 
 # --- 5. Roles for the GitHub identity -----------------------------------------
-# Contributor can create and change resources but cannot grant access to others.
-# Policy assignments (step 10) need an extra role, added in that step.
+# Contributor can create and change resources but cannot grant access to others
+# and cannot assign Azure Policy. Two narrow extra roles cover what the
+# Terraform code needs (roadmap step 10, ADR 0011):
+#   - Resource Policy Contributor: create and change policy assignments.
+#   - Role Based Access Control Administrator, with a condition (below) that
+#     only allows granting and removing the built-in Key Vault roles. Without
+#     the condition this role could grant anything, including Owner.
 log "Roles for the GitHub identity"
-assign_role "${SP_OBJECT_ID}" ServicePrincipal "Contributor" "/subscriptions/${SUBSCRIPTION_ID}"
+SUBSCRIPTION_SCOPE="/subscriptions/${SUBSCRIPTION_ID}"
+assign_role "${SP_OBJECT_ID}" ServicePrincipal "Contributor" "${SUBSCRIPTION_SCOPE}"
 assign_role "${SP_OBJECT_ID}" ServicePrincipal "Storage Blob Data Contributor" "${STORAGE_ID}"
+assign_role "${SP_OBJECT_ID}" ServicePrincipal "Resource Policy Contributor" "${SUBSCRIPTION_SCOPE}"
+
+# The Key Vault roles the pipeline may hand out. Keep this list the same as the
+# role_assignments validation in modules/key-vault/variables.tf. Role GUIDs are
+# looked up by name so no IDs are hard-coded here.
+KEY_VAULT_ROLES=(
+  "Key Vault Administrator"
+  "Key Vault Reader"
+  "Key Vault Secrets Officer"
+  "Key Vault Secrets User"
+  "Key Vault Crypto Officer"
+  "Key Vault Crypto User"
+  "Key Vault Crypto Service Encryption User"
+  "Key Vault Certificates Officer"
+  "Key Vault Certificate User"
+)
+ROLE_GUIDS=()
+for role in "${KEY_VAULT_ROLES[@]}"; do
+  guid="$(az role definition list --name "${role}" --query '[0].name' -o tsv)"
+  if [[ -z "${guid}" ]]; then
+    echo "Built-in role '${role}' not found." >&2
+    exit 1
+  fi
+  ROLE_GUIDS+=("${guid}")
+done
+ROLE_GUID_LIST="$(IFS=,; echo "${ROLE_GUIDS[*]}")"
+
+# Azure ABAC condition (version 2.0) for delegating role assignments: a write
+# (grant) is allowed only when the role being granted is in the list, and a
+# delete (removal) only when the role being removed is in the list. Every
+# other action of the role is not affected.
+RBAC_CONDITION="((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${ROLE_GUID_LIST}})) AND ((!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${ROLE_GUID_LIST}}))"
+
+RBAC_ADMIN_ROLE="Role Based Access Control Administrator"
+existing_condition="$(az role assignment list --assignee "${SP_OBJECT_ID}" --role "${RBAC_ADMIN_ROLE}" --scope "${SUBSCRIPTION_SCOPE}" --query '[0].condition' -o tsv)"
+if [[ -z "${existing_condition}" ]]; then
+  # Also covers an assignment without any condition (shown as empty): that
+  # would be too broad, so stop and let a person remove it.
+  if [[ "$(az role assignment list --assignee "${SP_OBJECT_ID}" --role "${RBAC_ADMIN_ROLE}" --scope "${SUBSCRIPTION_SCOPE}" --query 'length(@)' -o tsv)" != "0" ]]; then
+    echo "'${RBAC_ADMIN_ROLE}' is already assigned WITHOUT a condition. Remove it in the portal (Access control > Role assignments) and run the script again." >&2
+    exit 1
+  fi
+  az role assignment create \
+    --assignee-object-id "${SP_OBJECT_ID}" \
+    --assignee-principal-type ServicePrincipal \
+    --role "${RBAC_ADMIN_ROLE}" \
+    --scope "${SUBSCRIPTION_SCOPE}" \
+    --condition "${RBAC_CONDITION}" \
+    --condition-version "2.0" \
+    --description "GitHub pipeline may only grant or remove Key Vault roles" \
+    --output none
+  echo "Assigned '${RBAC_ADMIN_ROLE}' (Key Vault roles only)"
+else
+  echo "'${RBAC_ADMIN_ROLE}' already assigned with a condition"
+fi
 
 # --- Output -------------------------------------------------------------------------
 cat >backend.hcl <<EOF

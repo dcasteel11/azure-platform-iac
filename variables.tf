@@ -163,7 +163,7 @@ variable "key_vault_allowed_ip_rules" {
 }
 
 variable "key_vault_role_assignments" {
-  description = "Optional Key Vault role assignments, keyed by label. Needs a deploy identity that can assign roles; the pipeline (Contributor) cannot, so leave empty there."
+  description = "Optional Key Vault role assignments, keyed by label, for example { owner = { principal_id = \"<object id>\", role_definition_name = \"Key Vault Secrets Officer\" } }. The pipeline can create them because the bootstrap gives it Role Based Access Control Administrator limited to Key Vault roles. Object IDs are passed at run time (the KEY_VAULT_ROLE_ASSIGNMENTS repository variable), never written in tfvars."
   type = map(object({
     principal_id         = string
     role_definition_name = string
@@ -182,4 +182,22 @@ variable "key_vault_private_endpoint_subnet" {
   description = "Key of the subnet for the Key Vault private endpoint in module.network.subnet_ids, in \"role/subnet\" form."
   type        = string
   default     = "hub/shared"
+}
+
+variable "policy_enabled" {
+  description = "Assign the Azure Policy guardrails to the subscription. Policy assignments cover the whole subscription, so only one environment should own them (dev in this lab)."
+  type        = bool
+  default     = true
+}
+
+variable "policy_allowed_locations" {
+  description = "Regions allowed by the allowed locations policies. Empty means only var.location."
+  type        = list(string)
+  default     = []
+}
+
+variable "policy_require_tags_enforced" {
+  description = "false: the require-tag policies only report untagged resources (audit). true: they deny them. Turn on after the compliance view shows nothing unexpected."
+  type        = bool
+  default     = false
 }

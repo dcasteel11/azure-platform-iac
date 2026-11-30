@@ -1,6 +1,6 @@
 # 0010. Key Vault per environment with RBAC, a deny-by-default firewall and an optional private endpoint
 
-- Status: Accepted
+- Status: Accepted, amended by 0011 (the pipeline may now grant Key Vault roles)
 - Date: 2026-11-27
 
 ## Context

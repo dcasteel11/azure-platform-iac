@@ -91,7 +91,7 @@ run "nic_policy_can_be_turned_off_and_no_tags" {
   }
 
   assert {
-    condition     = keys(azurerm_subscription_policy_assignment.this) == tolist(["allowed-locations", "allowed-locations-rg"])
+    condition     = join(",", sort(keys(azurerm_subscription_policy_assignment.this))) == "allowed-locations,allowed-locations-rg"
     error_message = "Only the two location assignments should remain."
   }
 }

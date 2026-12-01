@@ -201,3 +201,21 @@ variable "policy_require_tags_enforced" {
   type        = bool
   default     = false
 }
+
+variable "static_web_app_enabled" {
+  description = "Create the sample workload, an Azure Static Web App in the app resource group."
+  type        = bool
+  default     = true
+}
+
+variable "static_web_app_location" {
+  description = "Region for the Static Web App. East US has no Static Web Apps, so the default is eastus2. This region is added to the allowed locations policy automatically."
+  type        = string
+  default     = "eastus2"
+}
+
+variable "static_web_app_sku" {
+  description = "Static Web App plan: Free ($0) or Standard (paid). Keep Free for this lab."
+  type        = string
+  default     = "Free"
+}

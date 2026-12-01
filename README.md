@@ -22,7 +22,8 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Networking (hub and spoke, NSGs) | Done |
 | Key Vault (RBAC, firewall, audit log) | Done |
 | Azure Policy (locations, tags, no public NIC IPs) | Done |
-| Workload and drift detection | Planned |
+| Sample workload (Static Web App, Free plan) | Done |
+| Drift detection | Planned |
 
 ## Repository layout
 
@@ -30,9 +31,10 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 .
 ├── .github/
 │   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov on every push and PR
-│   ├── workflows/deploy.yml # plan on PR, approved apply on main (OIDC, no secrets)
+│   ├── workflows/deploy.yml # plan on PR, approved apply on main, site upload (OIDC, no secrets)
 │   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
 ├── bootstrap/             # one-time script: state storage and GitHub OIDC identity
+├── app/                   # sample site uploaded to the Static Web App by the pipeline
 ├── environments/          # dev.tfvars and prod.tfvars, one state key each
 ├── docs/                  # architecture, runbook, getting started, ADRs
 │   └── decisions/         # Architecture Decision Records
@@ -43,6 +45,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 │   ├── network/           # hub and spoke VNets, NSG per subnet, peering, unit tests
 │   ├── key-vault/         # Key Vault with RBAC, firewall, audit log, optional private endpoint, unit tests
 │   ├── policy/            # built-in Azure Policy assignments on the subscription, unit tests
+│   ├── static-web-app/    # Static Web App (Free) for the sample workload, unit tests
 │   └── budget/            # subscription budget with email alerts, unit tests
 ├── backend.tf             # remote state in Azure Blob Storage (partial config)
 ├── main.tf                # root module that composes the platform
@@ -92,6 +95,10 @@ terraform -chdir=modules/key-vault test
 # unit tests for the policy module (mock provider)
 terraform -chdir=modules/policy init -backend=false
 terraform -chdir=modules/policy test
+
+# unit tests for the static-web-app module (mock provider)
+terraform -chdir=modules/static-web-app init -backend=false
+terraform -chdir=modules/static-web-app test
 ```
 
 To deploy to Azure, first run the one-time [bootstrap](bootstrap/README.md) to create remote state storage and the GitHub OIDC identity. A full walkthrough follows in `docs/getting-started.md` (roadmap step 13).
@@ -133,6 +140,10 @@ Each environment has a Key Vault in its `core` group, built by [modules/key-vaul
 ## Guardrails (Azure Policy)
 
 [modules/policy](modules/policy/) assigns Microsoft's built-in policies to the subscription, so the rules hold for every request, including ones made in the portal: resources and resource groups only in the platform's region, no public IPs on network interfaces, and the five required tags. Tag rules start in audit mode (they report, they do not block) because Azure creates a few untagged resources itself; turn on `policy_require_tags_enforced` once Policy > Compliance is clean. The pipeline gets Resource Policy Contributor, and Role Based Access Control Administrator limited by a condition to Key Vault roles, so Key Vault access is also granted in code. Assignments are free. See [ADR 0011](docs/decisions/0011-azure-policy-and-delegated-role-assignments.md).
+
+## Sample workload
+
+A static site in [app/](app/) runs on an Azure Static Web App on the Free plan ($0), created by [modules/static-web-app](modules/static-web-app/) in each environment's `app` resource group. Terraform creates the app; after an approved apply (or when there was nothing to apply), the pipeline's `site` job reads the deployment token from Azure through OIDC and uploads the site. Security headers are set in `app/staticwebapp.config.json`. `terraform output static_web_app_url` prints the URL. See [ADR 0012](docs/decisions/0012-static-web-app-workload.md).
 
 ## Naming and tags
 

@@ -60,3 +60,10 @@ key_vault_private_endpoint_enabled   = false
 # true so untagged resources are denied.
 policy_enabled               = true
 policy_require_tags_enforced = false
+
+# Sample workload (step 11): a Static Web App on the Free plan. East US has no
+# Static Web Apps, so it lives in eastus2; the policy above allows that region
+# automatically while the app is enabled.
+static_web_app_enabled  = true
+static_web_app_location = "eastus2"
+static_web_app_sku      = "Free"

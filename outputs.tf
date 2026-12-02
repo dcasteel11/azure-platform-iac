@@ -64,3 +64,13 @@ output "policy_assignment_names" {
   description = "Azure Policy assignments on the subscription (empty in environments where policy_enabled = false)."
   value       = var.policy_enabled ? module.policy[0].assignment_names : []
 }
+
+output "static_web_app_name" {
+  description = "Name of the Static Web App, or null when static_web_app_enabled is false. The deploy pipeline uses it to fetch the deployment token."
+  value       = one(module.static_web_app[*].name)
+}
+
+output "static_web_app_url" {
+  description = "HTTPS URL of the sample site, or null when static_web_app_enabled is false."
+  value       = one(module.static_web_app[*].url)
+}

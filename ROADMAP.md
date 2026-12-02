@@ -12,7 +12,7 @@ The platform is built one step at a time. Each step is a working, validated chan
 - [x] **8. Networking** - hub VNet in `core`, app spoke VNet in `app`, an NSG on every subnet, two-way peering, NSG logs to Log Analytics, no default outbound access; adapted from [azure-hub-spoke-terraform](https://github.com/dcasteel11/azure-hub-spoke-terraform) as a local module because of its azurerm 4.x pin; mock-provider unit tests (see [modules/network](modules/network/) and ADR 0009)
 - [x] **9. Key Vault** - one vault per environment in `core` with Azure RBAC (no access policies), firewall deny by default, soft delete (prod: 30 days and purge protection), audit log to Log Analytics, optional private endpoint in the hub with private DNS; name suffix from a hash of the subscription ID; mock-provider unit tests (see [modules/key-vault](modules/key-vault/) and ADR 0010)
 - [x] **10. Azure Policy and pipeline roles** - built-in assignments on the subscription: allowed locations (resources and resource groups), deny public IPs on NICs, the five required tags (audit first, then enforce); the bootstrap gives the pipeline Resource Policy Contributor and Role Based Access Control Administrator with a condition that only allows Key Vault roles, so Key Vault access is granted in code through `key_vault_role_assignments` (the `KEY_VAULT_ROLE_ASSIGNMENTS` repository variable); mock-provider unit tests (see [modules/policy](modules/policy/) and ADR 0011)
-- [ ] **11. Free-tier workload** - Static Web App (Free) or Function App (Consumption)
+- [x] **11. Free-tier workload** - Static Web App on the Free plan in the `app` resource group (eastus2, added to the allowed locations policy); the pipeline's `site` job uploads [app/](app/) with a deployment token read at deploy time through OIDC; security headers in `staticwebapp.config.json`; mock-provider unit tests (see [modules/static-web-app](modules/static-web-app/) and ADR 0012)
 - [ ] **12. Drift detection** - scheduled `terraform plan -detailed-exitcode`, opens an issue on drift
 - [ ] **13. Documentation** - architecture (Mermaid), runbook, ADRs, getting started
 
@@ -26,5 +26,6 @@ The platform is built one step at a time. Each step is a working, validated chan
 - Defender for Cloud (free tier)
 - Entra groups and RBAC as code
 - Turn on tag enforcement (`policy_require_tags_enforced = true`) once Policy > Compliance shows only expected exceptions, and move the assignments into one initiative if the rule list grows
-- Module tests with `terraform test` for every new module (naming, budget, resource-groups, log-analytics, network, key-vault and policy already have them)
+- Module tests with `terraform test` for every new module (naming, budget, resource-groups, log-analytics, network, key-vault, policy and static-web-app already have them)
+- Custom domain for the Static Web App (free managed certificate) and a smoke test in the pipeline that checks the security headers after upload
 - Budget action group that runs automation (for example, shut down dev resources) at 100%

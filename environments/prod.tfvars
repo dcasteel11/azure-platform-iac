@@ -59,3 +59,10 @@ key_vault_private_endpoint_enabled   = false
 # Azure Policy (step 10) is owned by dev (see dev.tfvars). The assignments are
 # subscription-wide, so they already protect prod's resource groups.
 policy_enabled = false
+
+# Sample workload (step 11). The region must be one dev's policy allows, which
+# is the case while both use eastus2. The Free plan allows 10 apps per
+# subscription, so dev and prod each having one is fine.
+static_web_app_enabled  = true
+static_web_app_location = "eastus2"
+static_web_app_sku      = "Free"

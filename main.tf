@@ -175,8 +175,12 @@ module "policy" {
   subscription_id = data.azurerm_subscription.current.id
   name_prefix     = var.workload
 
-  # Default: only the platform's own region.
-  allowed_locations = length(var.policy_allowed_locations) > 0 ? var.policy_allowed_locations : [var.location]
+  # Default: only the platform's own region, plus the Static Web App's region
+  # when the workload is on (Static Web Apps are not offered in every region).
+  allowed_locations = distinct(concat(
+    length(var.policy_allowed_locations) > 0 ? var.policy_allowed_locations : [var.location],
+    var.static_web_app_enabled ? [var.static_web_app_location] : [],
+  ))
 
   # The same list the naming module puts on every resource, so policy and
   # tagging can never disagree.
@@ -184,4 +188,25 @@ module "policy" {
   require_tags_enforced = var.policy_require_tags_enforced
 
   deny_nic_public_ip_enabled = true
+}
+
+# Step 11: free-tier workload.
+# An Azure Static Web App on the Free plan, in the app resource group. Terraform
+# creates the empty app; the deploy pipeline's "site" job then uploads the
+# files in app/ with the app's deployment token. Static Web Apps only exist in
+# a few regions (not eastus), so the app has its own location, which the
+# allowed locations policy above also allows. depends_on makes sure that policy
+# change is applied before the app is created, or Azure would deny it.
+# The Free plan costs nothing. See modules/static-web-app/README.md and ADR 0012.
+module "static_web_app" {
+  source = "./modules/static-web-app"
+  count  = var.static_web_app_enabled ? 1 : 0
+
+  name                = module.naming.names.static_web_app
+  resource_group_name = module.resource_groups.names["app"]
+  location            = var.static_web_app_location
+  sku                 = var.static_web_app_sku
+  tags                = module.naming.tags
+
+  depends_on = [module.policy]
 }

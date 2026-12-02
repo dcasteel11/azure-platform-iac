@@ -15,7 +15,9 @@
 # Flow:
 #   pull request  -> plan, summary on the run page
 #   push to main  -> plan, then apply that exact plan after approval in the
-#                    "production" GitHub environment
+#                    "production" GitHub environment, then upload the site in
+#                    app/ to the Static Web App (also when there was nothing
+#                    to apply, so content-only changes go out)
 # -----------------------------------------------------------------------------
 name: deploy
 
@@ -127,7 +129,7 @@ jobs:
       - name: register resource providers
         timeout-minutes: 10
         run: |
-          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights; do
+          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Web; do
             state="$(az provider show --namespace "$ns" --query registrationState --output tsv)"
             if [ "$state" != "Registered" ]; then
               echo "Registering $ns (was $state)"
@@ -238,7 +240,7 @@ jobs:
       - name: register resource providers
         timeout-minutes: 10
         run: |
-          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights; do
+          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Web; do
             state="$(az provider show --namespace "$ns" --query registrationState --output tsv)"
             if [ "$state" != "Registered" ]; then
               echo "Registering $ns (was $state)"
@@ -263,3 +265,79 @@ jobs:
       # nothing unreviewed can slip in.
       - name: terraform apply
         run: terraform apply -lock-timeout=5m tfplan
+
+  # Uploads the site in app/ to the Static Web App created by Terraform.
+  # Runs after an approved apply, and also when apply was skipped because the
+  # plan had no changes, so a content-only change still goes out. It does not
+  # run if the plan or the apply failed or was rejected.
+  site:
+    name: deploy site
+    needs: [check, plan, apply]
+    if: >-
+      !cancelled()
+      && needs.check.outputs.configured == 'true'
+      && github.event_name != 'pull_request'
+      && github.ref == 'refs/heads/main'
+      && needs.plan.result == 'success'
+      && (needs.apply.result == 'success' || needs.apply.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      # No GitHub environment here, so the OIDC subject is the main branch,
+      # which matches the "main-branch" federated credential from bootstrap.
+      - name: azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Init with the real backend only to read outputs from state.
+      - name: terraform init
+        timeout-minutes: 4
+        run: >-
+          terraform init
+          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
+          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
+          -backend-config="key=${{ env.STATE_KEY }}"
+
+      # Read the app name from state, then its deployment token from Azure.
+      # The token is masked before anything else can print it, and lives only
+      # in this job's environment. It is never stored as a GitHub secret.
+      - name: get deployment token
+        id: app
+        run: |
+          name="$(terraform output -json static_web_app_name | jq -r '. // empty')"
+          rg="$(terraform output -json resource_group_names | jq -r '.app // empty')"
+          if [ -z "$name" ] || [ -z "$rg" ]; then
+            echo "::notice::static_web_app_enabled is false (or the app is not in state yet), so there is no site to deploy."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          token="$(az staticwebapp secrets list --name "$name" --resource-group "$rg" --query properties.apiKey --output tsv)"
+          echo "::add-mask::$token"
+          echo "SWA_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "url=$(terraform output -json static_web_app_url | jq -r '. // empty')" >> "$GITHUB_OUTPUT"
+
+      # Plain upload: no build step, so app/ is served exactly as committed.
+      - name: upload site
+        if: steps.app.outputs.found == 'true'
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ env.SWA_TOKEN }}
+          action: upload
+          app_location: app
+          skip_app_build: true
+          skip_api_build: true
+
+      - name: site summary
+        if: steps.app.outputs.found == 'true'
+        run: echo "Site deployed to ${{ steps.app.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"

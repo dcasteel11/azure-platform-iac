@@ -32,4 +32,16 @@ resource "azurerm_static_web_app" "this" {
   # No repository_url or repository_token: the app is not linked to GitHub by
   # Azure (that would need a GitHub personal access token stored in Azure).
   # Instead the pipeline pushes content with a short-lived deployment token.
+
+  lifecycle {
+    # Each upload by Azure/static-web-apps-deploy records the source repo and
+    # branch on the app. Terraform does not set them, so without this every
+    # plan would try to clear them (and the drift check would flag them every
+    # day), only for the next upload to set them again. They are metadata
+    # written by the upload, not a link to GitHub, so Terraform leaves them.
+    ignore_changes = [
+      repository_url,
+      repository_branch,
+    ]
+  }
 }

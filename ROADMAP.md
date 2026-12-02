@@ -13,13 +13,13 @@ The platform is built one step at a time. Each step is a working, validated chan
 - [x] **9. Key Vault** - one vault per environment in `core` with Azure RBAC (no access policies), firewall deny by default, soft delete (prod: 30 days and purge protection), audit log to Log Analytics, optional private endpoint in the hub with private DNS; name suffix from a hash of the subscription ID; mock-provider unit tests (see [modules/key-vault](modules/key-vault/) and ADR 0010)
 - [x] **10. Azure Policy and pipeline roles** - built-in assignments on the subscription: allowed locations (resources and resource groups), deny public IPs on NICs, the five required tags (audit first, then enforce); the bootstrap gives the pipeline Resource Policy Contributor and Role Based Access Control Administrator with a condition that only allows Key Vault roles, so Key Vault access is granted in code through `key_vault_role_assignments` (the `KEY_VAULT_ROLE_ASSIGNMENTS` repository variable); mock-provider unit tests (see [modules/policy](modules/policy/) and ADR 0011)
 - [x] **11. Free-tier workload** - Static Web App on the Free plan in the `app` resource group (eastus2, added to the allowed locations policy); the pipeline's `site` job uploads [app/](app/) with a deployment token read at deploy time through OIDC; security headers in `staticwebapp.config.json`; mock-provider unit tests (see [modules/static-web-app](modules/static-web-app/) and ADR 0012)
-- [ ] **12. Drift detection** - scheduled `terraform plan -detailed-exitcode`, opens an issue on drift
+- [x] **12. Drift detection** - daily read-only `terraform plan -detailed-exitcode` of dev with the deploy pipeline's login, state and inputs; on drift opens (or comments on) one issue labelled `drift` that separates changes made outside Terraform from planned changes, using resource addresses only; the first clean run closes it (see [drift.yml](.github/workflows/drift.yml) and ADR 0013)
 - [ ] **13. Documentation** - architecture (Mermaid), runbook, ADRs, getting started
 
 ## Later
 
 - Converge with azure-hub-spoke-terraform: widen its azurerm range to 5.x, accept existing resource groups and names, tag a release, then use it as the module source here with `moved` blocks (see ADR 0009)
-- Prod stage in the deploy pipeline: plan and apply `environments/prod.tfvars` with its own state key after dev succeeds
+- Prod stage in the deploy pipeline: plan and apply `environments/prod.tfvars` with its own state key after dev succeeds, and add prod to the drift check as a matrix entry
 - Delete locks on prod resource groups (needs a role beyond Contributor for the pipeline)
 - Private endpoints: turn on the Key Vault one (already supported by the module) and add an Azure Monitor Private Link Scope for the workspace
 - Log volume alert on the workspace before the daily cap is hit

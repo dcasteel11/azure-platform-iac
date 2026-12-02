@@ -18,6 +18,7 @@ An ADR captures one significant decision: the context, what was decided, and the
 | [0010](0010-key-vault-rbac-and-firewall.md) | Key Vault per environment with RBAC, a deny-by-default firewall and an optional private endpoint | Accepted, amended by 0011 |
 | [0011](0011-azure-policy-and-delegated-role-assignments.md) | Built-in Azure Policy assignments in code, and a pipeline that may grant only Key Vault roles | Accepted |
 | [0012](0012-static-web-app-workload.md) | Static Web App (Free) as the sample workload, with content deployed by the pipeline | Accepted |
+| [0013](0013-scheduled-drift-detection.md) | Daily read-only drift check that opens and closes one GitHub issue | Accepted |
 
 ## Template
 

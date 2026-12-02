@@ -1,0 +1,218 @@
+# -----------------------------------------------------------------------------
+# Drift detection: does Azure still match the code on main?
+#
+# Once a day this runs "terraform plan -detailed-exitcode" for dev with the
+# same login, state and inputs as deploy.yml. The exit code tells the story:
+#
+#   0  no changes   Azure matches main. Any open drift issue is closed.
+#   1  error        The job fails, and GitHub emails you about the failed run.
+#   2  changes      Drift. An issue labelled "drift" is opened (or, if one is
+#                   already open, a comment is added to it).
+#
+# Two different things show up as changes, and the issue lists them apart:
+#   - "Changed outside Terraform": someone edited a resource in the portal or
+#     CLI, or Azure changed a default. Terraform found this while refreshing.
+#   - "Planned changes": what the next apply would do. Usually the fix for the
+#     drift above, but also a merged change still waiting for approval.
+#
+# The job only reads. It never applies: fixing drift is a human decision
+# (apply main again to undo the edit, or change the code to keep it).
+#
+# The repo is public, so the issue lists resource addresses and actions only,
+# never attribute values. The full plan is in the run log, where GitHub masks
+# secret values such as the subscription ID.
+#
+# Like deploy.yml, it skips with a notice until the Azure secrets and state
+# variables are set, so forks stay green.
+# -----------------------------------------------------------------------------
+name: drift
+
+on:
+  # 07:23 UTC every day. Off the hour because GitHub delays scheduled runs at
+  # busy times like :00. Scheduled workflows always run on the default branch.
+  schedule:
+    - cron: "23 7 * * *"
+  # Run it now from Actions > drift > Run workflow.
+  workflow_dispatch:
+
+# id-token: write   log in to Azure with OIDC (subject ref:refs/heads/main)
+# issues: write     open, comment on and close drift issues
+permissions:
+  contents: read
+  id-token: write
+  issues: write
+
+# Never two drift checks at once. Not shared with deploy.yml on purpose: a
+# queued drift run must not replace a deploy that is waiting for approval.
+# The state lock (-lock-timeout below) keeps plan and apply apart instead.
+concurrency:
+  group: drift
+  cancel-in-progress: false
+
+# Keep these in step with deploy.yml. If an input differs (for example the Key
+# Vault role assignments), the plan would report changes that are not drift.
+env:
+  TF_VERSION: "1.9.8"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TFVARS_FILE: "environments/dev.tfvars"
+  STATE_KEY: "platform.dev.tfstate"
+  ENVIRONMENT_NAME: "dev"
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_budget_contact_emails: ${{ secrets.BUDGET_ALERT_EMAILS || '[]' }}
+  TF_VAR_key_vault_role_assignments: ${{ vars.KEY_VAULT_ROLE_ASSIGNMENTS || '{}' }}
+
+jobs:
+  # Same check as deploy.yml: secrets cannot be used in a job "if".
+  check:
+    name: check Azure settings
+    runs-on: ubuntu-latest
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - id: check
+        env:
+          RG: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          SA: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          CONTAINER: ${{ vars.TFSTATE_CONTAINER }}
+        run: |
+          if [ -n "$ARM_CLIENT_ID" ] && [ -n "$ARM_TENANT_ID" ] && [ -n "$ARM_SUBSCRIPTION_ID" ] \
+             && [ -n "$RG" ] && [ -n "$SA" ] && [ -n "$CONTAINER" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Azure secrets or state variables are not set, so the drift check is skipped. Run bootstrap/bootstrap.sh and add the values it prints."
+          fi
+
+  drift:
+    name: terraform drift check
+    needs: check
+    if: needs.check.outputs.configured == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      # Fails fast with a readable AADSTS error if the federated credential
+      # for the main branch is missing or wrong.
+      - name: azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: terraform init
+        timeout-minutes: 4
+        run: >-
+          terraform init
+          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
+          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
+          -backend-config="key=${{ env.STATE_KEY }}"
+
+      # Plan takes the state lock for a moment. If an apply holds it, wait up
+      # to 10 minutes instead of failing.
+      - name: terraform plan
+        id: plan
+        run: |
+          set +e
+          terraform plan -var-file="$TFVARS_FILE" -lock-timeout=10m -detailed-exitcode -no-color -out=tfplan
+          code=$?
+          set -e
+          if [ "$code" -eq 1 ]; then
+            echo "::error::terraform plan failed, so drift could not be checked. See the log above."
+            exit 1
+          fi
+          echo "drift=$([ "$code" -eq 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      # Build the issue text from the plan's JSON form. Only addresses and
+      # actions are used, so no resource IDs or settings leave the run log.
+      - name: drift report
+        id: report
+        if: steps.plan.outputs.drift == 'true'
+        run: |
+          terraform show -json tfplan > plan.json
+
+          # resource_drift: what changed in Azure outside Terraform.
+          # resource_changes: what the next apply would do ("read" is a data
+          # source being read, and "no-op" is nothing, so both are left out).
+          outside="$(jq -r '[.resource_drift[]? | select(.change.actions != ["no-op"])]
+            | .[] | "| `\(.address)` | \(.change.actions | join(", ")) |"' plan.json)"
+          planned="$(jq -r '[.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])]
+            | .[] | "| `\(.address)` | \(.change.actions | join(", ")) |"' plan.json)"
+
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            echo "The scheduled drift check found that **${ENVIRONMENT_NAME}** in Azure does not match \`main\`."
+            echo
+            echo "### Changed outside Terraform"
+            echo
+            if [ -n "$outside" ]; then
+              echo "| Resource | Change |"
+              echo "|----------|--------|"
+              echo "$outside"
+            else
+              echo "None found while refreshing."
+            fi
+            echo
+            echo "### Planned changes (what the next apply would do)"
+            echo
+            if [ -n "$planned" ]; then
+              echo "| Resource | Action |"
+              echo "|----------|--------|"
+              echo "$planned"
+            else
+              echo "No resource changes, only output values."
+            fi
+            echo
+            echo "### What to do"
+            echo
+            echo "1. Open the [run log](${run_url}) and read the full plan in the **terraform plan** step."
+            echo "2. If the change outside Terraform was a mistake, re-run the **deploy** workflow on \`main\` and approve the apply to put Azure back."
+            echo "3. If the change should stay, update the code in a pull request so the plan shows no changes."
+            echo "4. If only planned changes are listed, a merged pull request may still be waiting for approval in the deploy workflow."
+            echo
+            echo "This issue closes itself on the first check with no drift. See docs/decisions/0013-scheduled-drift-detection.md."
+          } > drift-report.md
+
+          cat drift-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # One open issue at a time: comment on it if it exists, else open one.
+      - name: open or update drift issue
+        if: steps.plan.outputs.drift == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh label create drift --color D93F0B --description "Azure differs from the code on main" --force
+          issue="$(gh issue list --label drift --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body-file drift-report.md
+            echo "::warning::Drift still present. Updated issue #$issue."
+          else
+            gh issue create --title "Drift detected in ${ENVIRONMENT_NAME}" --label drift --body-file drift-report.md
+            echo "::warning::Drift detected. Opened a drift issue."
+          fi
+
+      # Clean run: close any drift issue left open, so the issue list shows
+      # only drift that still exists.
+      - name: close drift issue
+        if: steps.plan.outputs.drift == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "## No drift: ${ENVIRONMENT_NAME} in Azure matches main." >> "$GITHUB_STEP_SUMMARY"
+          for issue in $(gh issue list --label drift --state open --json number --jq '.[].number'); do
+            gh issue close "$issue" --comment "The drift check on ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} found no changes. Closing."
+            echo "Closed drift issue #$issue."
+          done

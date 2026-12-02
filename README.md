@@ -23,7 +23,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Key Vault (RBAC, firewall, audit log) | Done |
 | Azure Policy (locations, tags, no public NIC IPs) | Done |
 | Sample workload (Static Web App, Free plan) | Done |
-| Drift detection | Planned |
+| Drift detection (daily plan, issue on drift) | Done |
 
 ## Repository layout
 
@@ -32,6 +32,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 ├── .github/
 │   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov on every push and PR
 │   ├── workflows/deploy.yml # plan on PR, approved apply on main, site upload (OIDC, no secrets)
+│   ├── workflows/drift.yml  # daily read-only plan of dev, opens or closes a "drift" issue
 │   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
 ├── bootstrap/             # one-time script: state storage and GitHub OIDC identity
 ├── app/                   # sample site uploaded to the Static Web App by the pipeline
@@ -144,6 +145,10 @@ Each environment has a Key Vault in its `core` group, built by [modules/key-vaul
 ## Sample workload
 
 A static site in [app/](app/) runs on an Azure Static Web App on the Free plan ($0), created by [modules/static-web-app](modules/static-web-app/) in each environment's `app` resource group. Terraform creates the app; after an approved apply (or when there was nothing to apply), the pipeline's `site` job reads the deployment token from Azure through OIDC and uploads the site. Security headers are set in `app/staticwebapp.config.json`. `terraform output static_web_app_url` prints the URL. See [ADR 0012](docs/decisions/0012-static-web-app-workload.md).
+
+## Drift detection
+
+Drift is when Azure no longer matches the code, usually because someone changed a resource in the portal. [drift.yml](.github/workflows/drift.yml) runs `terraform plan -detailed-exitcode` for dev every day at 07:23 UTC (or on demand from the Actions tab) with the same login, state and inputs as the deploy pipeline. It never applies. Exit code 2 means drift: the job opens an issue labelled `drift` that lists what changed outside Terraform and what the next apply would do, or comments on the issue already open. The first clean run closes it. The issue shows resource addresses only, because the repo is public; the full plan stays in the run log, where GitHub masks the secrets. See [ADR 0013](docs/decisions/0013-scheduled-drift-detection.md).
 
 ## Naming and tags
 

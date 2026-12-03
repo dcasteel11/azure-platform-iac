@@ -24,13 +24,14 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Azure Policy (locations, tags, no public NIC IPs) | Done |
 | Sample workload (Static Web App, Free plan) | Done |
 | Drift detection (daily plan, issue on drift) | Done |
+| Documentation (architecture, runbook, getting started, ADRs) | Done |
 
 ## Repository layout
 
 ```text
 .
 ├── .github/
-│   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov on every push and PR
+│   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov, doc links on every push and PR
 │   ├── workflows/deploy.yml # plan on PR, approved apply on main, site upload (OIDC, no secrets)
 │   ├── workflows/drift.yml  # daily read-only plan of dev, opens or closes a "drift" issue
 │   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
@@ -38,6 +39,9 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 ├── app/                   # sample site uploaded to the Static Web App by the pipeline
 ├── environments/          # dev.tfvars and prod.tfvars, one state key each
 ├── docs/                  # architecture, runbook, getting started, ADRs
+│   ├── getting-started.md # free account to first deploy
+│   ├── architecture.md    # Mermaid diagrams of resources, identity, pipelines
+│   ├── runbook.md         # deploy, rollback, alerts, destroy
 │   └── decisions/         # Architecture Decision Records
 ├── modules/
 │   ├── naming/            # naming convention, required tags, unit tests
@@ -102,7 +106,16 @@ terraform -chdir=modules/static-web-app init -backend=false
 terraform -chdir=modules/static-web-app test
 ```
 
-To deploy to Azure, first run the one-time [bootstrap](bootstrap/README.md) to create remote state storage and the GitHub OIDC identity. A full walkthrough follows in `docs/getting-started.md` (roadmap step 13).
+To deploy to your own Azure subscription, follow [docs/getting-started.md](docs/getting-started.md): free account, one-time [bootstrap](bootstrap/README.md), GitHub secrets, approval gate, first deploy.
+
+## Documentation
+
+| Doc | Use it to |
+|-----|-----------|
+| [Getting started](docs/getting-started.md) | Deploy the platform into your own subscription |
+| [Architecture](docs/architecture.md) | See what is deployed and how it connects (Mermaid diagrams) |
+| [Runbook](docs/runbook.md) | Deploy, roll back, respond to alerts, destroy |
+| [Decisions](docs/decisions/README.md) | Read why each choice was made (ADRs) |
 
 ## CI checks
 
@@ -113,6 +126,7 @@ To deploy to Azure, first run the one-time [bootstrap](bootstrap/README.md) to c
 | `terraform test` | Module behaviour (names, tags, budget alerts, validation rules) | Yes |
 | TFLint | Unused code, deprecated syntax, invalid Azure SKUs | Yes |
 | Checkov | Security misconfigurations | No (soft fail while building out) |
+| lychee (offline) | Broken relative links and `#anchors` in Markdown | Yes |
 
 ## Deploy pipeline
 

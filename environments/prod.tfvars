@@ -60,6 +60,9 @@ key_vault_private_endpoint_enabled   = false
 # subscription-wide, so they already protect prod's resource groups.
 policy_enabled = false
 
+# Owned by dev (see dev.tfvars). A second set would send every email twice.
+alerts_enabled = false
+
 # Sample workload (step 11). The region must be one dev's policy allows, which
 # is the case while both use eastus2. The Free plan allows 10 apps per
 # subscription, so dev and prod each having one is fine.

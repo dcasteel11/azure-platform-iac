@@ -210,3 +210,24 @@ module "static_web_app" {
 
   depends_on = [module.policy]
 }
+
+# Step 14 (first extension after the roadmap): security and service health
+# alerts. Emails subscription Owners within minutes when a role is granted or
+# removed, a policy assignment is deleted or exempted, a Key Vault is deleted,
+# an NSG rule changes, or Azure reports an outage or security advisory. The
+# alerts watch the whole subscription, so, like the budget and policy, only
+# one environment owns them (dev, see tfvars). Extra recipients reuse the
+# budget's optional addresses (the BUDGET_ALERT_EMAILS secret).
+# Activity log alerts are free, and the first 1,000 emails a month are free.
+# See modules/alerts/README.md and ADR 0015.
+module "alerts" {
+  source = "./modules/alerts"
+  count  = var.alerts_enabled ? 1 : 0
+
+  resource_group_name = module.resource_groups.names["core"]
+  subscription_id     = data.azurerm_subscription.current.id
+  action_group_name   = module.naming.names.action_group
+  name_suffix         = join("-", [var.workload, var.environment, module.naming.location_short, var.instance])
+  contact_emails      = var.budget_contact_emails
+  tags                = module.naming.tags
+}

@@ -74,3 +74,13 @@ output "static_web_app_url" {
   description = "HTTPS URL of the sample site, or null when static_web_app_enabled is false."
   value       = one(module.static_web_app[*].url)
 }
+
+output "alert_action_group_name" {
+  description = "Name of the action group that sends security and service health alerts, or null when alerts_enabled is false."
+  value       = one(module.alerts[*].action_group_name)
+}
+
+output "alert_names" {
+  description = "Activity log alert rules on the subscription (empty in environments where alerts_enabled = false)."
+  value       = var.alerts_enabled ? module.alerts[0].alert_names : []
+}

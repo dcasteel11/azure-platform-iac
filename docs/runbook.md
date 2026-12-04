@@ -152,6 +152,19 @@ Azure emails subscription Owners at 50% and 80% of the monthly budget and when t
 1. Portal > Cost Management > **Cost analysis**, group by **Resource** to find what costs money.
 2. If it is not in this repo, it was created by hand: delete it. If it is, decide whether to turn it off in tfvars (for example `key_vault_private_endpoint_enabled = false`) and deploy.
 
+### Security alert email
+
+An email from the `plat-alerts` action group means one of the watched operations succeeded (see [modules/alerts](../modules/alerts/README.md)), or Azure posted a Service Health notice.
+
+1. Open the link in the email, or portal > Monitor > **Activity log**, and find the entry. **Event initiated by** shows who made the change.
+2. If it was the pipeline's identity during an approved deploy, it is expected (Key Vault role assignments and NSG rules are managed in code). Nothing to do.
+3. If it was a person:
+   - Expected (for example you granted yourself a Key Vault role in the portal): bring it into code through a pull request, or remove it.
+   - Not expected: remove the role assignment or exemption, restore the policy assignment or NSG rule by running the deploy workflow on `main`, and recover a deleted Key Vault from Key vaults > **Manage deleted vaults**. Then find out how the account was used.
+4. Service Health: read the notice in portal > Service Health. **Action required** notices usually have a deadline.
+
+For a large planned change that would send many emails, add `enabled = false` to the `module "alerts"` block in [main.tf](../main.tf) in the same pull request and remove it in the next one.
+
 ### Pipeline failures
 
 | Error | Where | Cause and fix |

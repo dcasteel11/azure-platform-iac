@@ -20,6 +20,7 @@ An ADR captures one significant decision: the context, what was decided, and the
 | [0012](0012-static-web-app-workload.md) | Static Web App (Free) as the sample workload, with content deployed by the pipeline | Accepted |
 | [0013](0013-scheduled-drift-detection.md) | Daily read-only drift check that opens and closes one GitHub issue | Accepted |
 | [0014](0014-docs-as-code.md) | Docs as code, with links checked in CI | Accepted |
+| [0015](0015-activity-log-security-alerts.md) | Free activity log alerts for security changes and Service Health | Accepted |
 
 ## Template
 

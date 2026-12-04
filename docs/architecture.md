@@ -1,13 +1,13 @@
 # Architecture
 
-This document describes what `azure-platform-iac` deploys, how the pieces connect, and how a change moves from a branch into Azure. It covers roadmap steps 1 to 12. For day-to-day operations see the [runbook](runbook.md); to set it up in your own subscription see [getting started](getting-started.md).
+This document describes what `azure-platform-iac` deploys, how the pieces connect, and how a change moves from a branch into Azure. It covers roadmap steps 1 to 12 and the step 14 alerts. For day-to-day operations see the [runbook](runbook.md); to set it up in your own subscription see [getting started](getting-started.md).
 
 ## Summary
 
 The platform is a small Azure landing zone managed entirely as code, sized for an Azure free account. It has four layers:
 
 1. **Foundation**, created once by the [bootstrap script](../bootstrap/README.md): a locked-down storage account for Terraform state and an Entra ID identity that GitHub Actions logs in as, with no client secret.
-2. **Subscription guardrails**, owned by the dev environment because there is one subscription: a monthly budget with email alerts, Azure Policy assignments, and the subscription activity log sent to Log Analytics.
+2. **Subscription guardrails**, owned by the dev environment because there is one subscription: a monthly budget with email alerts, Azure Policy assignments, the subscription activity log sent to Log Analytics, and activity log alerts that email Owners about security changes and Service Health notices.
 3. **Per-environment platform** (dev and prod, same code, different tfvars and state): resource groups, a Log Analytics workspace, a hub-and-spoke network, a Key Vault and a Static Web App on the Free plan.
 4. **Pipelines**: `ci.yml` checks every change without touching Azure, `deploy.yml` plans on pull requests and applies on `main` after a human approves, and `drift.yml` checks every day that Azure still matches the code.
 
@@ -25,6 +25,7 @@ flowchart TB
             BUD["Budget budget-plat-dev-eus-001<br/>$10 a month, alerts at 50%, 80%,<br/>forecast 100%"]
             POL["Policy assignments<br/>allowed locations, no public IP on NICs,<br/>5 required tags (audit)"]
             ACT["Activity log<br/>diagnostic setting"]
+            ALR["Activity log alerts + action group<br/>roles, policy, Key Vault, NSG rules,<br/>Service Health, email to Owners"]
         end
 
         subgraph TFS["rg-plat-tfstate-eus-001 (bootstrap)"]
@@ -47,6 +48,7 @@ flowchart TB
 
     HUB <-- "peering both ways" --> SPOKE
     ACT -- "every create, change, delete" --> LOG
+    ACT -- "security-relevant changes" --> ALR
     KV -- "audit log" --> LOG
     HUB -- "NSG logs" --> LOG
     SPOKE -- "NSG logs" --> LOG
@@ -66,6 +68,7 @@ The diagram shows dev. prod has the same resource groups, workspace, network (`1
 | Subscription | Consumption budget | `budget-plat-dev-eus-001` | [modules/budget](../modules/budget/) | Free |
 | Subscription | Policy assignments | `plat-allowed-locations` and others | [modules/policy](../modules/policy/) | Free |
 | Subscription | Activity log diagnostic setting | sends to the dev workspace | [modules/log-analytics](../modules/log-analytics/) | Inside the free 5 GB |
+| Subscription | Action group and 8 activity log alerts (in the dev `core` group) | `ag-plat-dev-eus-001`, `alert-<key>-plat-dev-eus-001` | [modules/alerts](../modules/alerts/) | Free (first 1,000 emails a month) |
 | Environment | Resource groups `core` and `app` | `rg-plat-core-dev-eus-001`, `rg-plat-app-dev-eus-001` | [modules/resource-groups](../modules/resource-groups/) | Free |
 | Environment | Log Analytics workspace | `log-plat-dev-eus-001` | [modules/log-analytics](../modules/log-analytics/) | Inside the free 5 GB |
 | Environment | Hub and spoke VNets, subnets, NSGs, peering | `vnet-plat-hub-dev-eus-001`, `vnet-plat-app-dev-eus-001` | [modules/network](../modules/network/) | Free (peering traffic is billed per GB, near zero here) |
@@ -172,6 +175,7 @@ flowchart TD
 | Apply | `concurrency` with `cancel-in-progress: false`, plus the blob lease lock | Two runs writing state at once, or an apply killed half way |
 | Azure | Policy: allowed locations, no public IPs on NICs, required tags | Changes from any source (portal, CLI, pipeline) that break the rules |
 | Azure | Budget alerts to subscription Owners | A forgotten paid resource running for a month |
+| Azure | Activity log alerts to subscription Owners | A role granted, a guardrail removed, a vault deleted or an NSG opened without anyone noticing |
 | After apply | Daily drift check | Portal changes going unnoticed until the next unrelated plan |
 | State | Versioning, soft delete, Entra-only auth, no public access | Lost or corrupted state, and access with a leaked account key |
 

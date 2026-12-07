@@ -165,6 +165,16 @@ An email from the `plat-alerts` action group means one of the watched operations
 
 For a large planned change that would send many emails, add `enabled = false` to the `module "alerts"` block in [main.tf](../main.tf) in the same pull request and remove it in the next one.
 
+### Defender plan changed
+
+A `defender-plan-write` email, or a drift issue that lists `module.defender[0].azurerm_security_center_subscription_pricing.this["<plan>"]`, means a Defender for Cloud plan changed outside Terraform, usually a paid plan switched on in the portal.
+
+1. Portal > Microsoft Defender for Cloud > **Environment settings** > the subscription > **Defender plans** shows which plan is **On**.
+2. Not wanted (the usual case on a free account): Actions > **deploy** > **Run workflow** on `main` and approve. The apply sets the plan back to Free. Paid plans bill for the time they are on, so do this the same day.
+3. Wanted: change that plan to `Standard` in code and set `allow_paid_plans = true` (see [modules/defender](../modules/defender/README.md)), through a pull request.
+
+The first apply of the defender module sends one such email per plan (11). That is expected.
+
 ### Pipeline failures
 
 | Error | Where | Cause and fix |

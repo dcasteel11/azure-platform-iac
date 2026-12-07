@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes what `azure-platform-iac` deploys, how the pieces connect, and how a change moves from a branch into Azure. It covers roadmap steps 1 to 12 and the step 14 alerts. For day-to-day operations see the [runbook](runbook.md); to set it up in your own subscription see [getting started](getting-started.md).
+This document describes what `azure-platform-iac` deploys, how the pieces connect, and how a change moves from a branch into Azure. It covers roadmap steps 1 to 12, the step 14 alerts and the step 15 Defender plans. For day-to-day operations see the [runbook](runbook.md); to set it up in your own subscription see [getting started](getting-started.md).
 
 ## Summary
 
@@ -25,7 +25,8 @@ flowchart TB
             BUD["Budget budget-plat-dev-eus-001<br/>$10 a month, alerts at 50%, 80%,<br/>forecast 100%"]
             POL["Policy assignments<br/>allowed locations, no public IP on NICs,<br/>5 required tags (audit)"]
             ACT["Activity log<br/>diagnostic setting"]
-            ALR["Activity log alerts + action group<br/>roles, policy, Key Vault, NSG rules,<br/>Service Health, email to Owners"]
+            ALR["Activity log alerts + action group<br/>roles, policy, Key Vault, NSG rules,<br/>Defender plans, Service Health,<br/>email to Owners"]
+            DEF["Defender for Cloud plans<br/>all on Free: secure score and<br/>recommendations"]
         end
 
         subgraph TFS["rg-plat-tfstate-eus-001 (bootstrap)"]
@@ -49,6 +50,7 @@ flowchart TB
     HUB <-- "peering both ways" --> SPOKE
     ACT -- "every create, change, delete" --> LOG
     ACT -- "security-relevant changes" --> ALR
+    DEF -. "plan changed by hand" .-> ACT
     KV -- "audit log" --> LOG
     HUB -- "NSG logs" --> LOG
     SPOKE -- "NSG logs" --> LOG
@@ -57,7 +59,7 @@ flowchart TB
     KV -. "optional private endpoint<br/>in hub shared subnet (off, about $8 a month)" .-> HUB
 ```
 
-The diagram shows dev. prod has the same resource groups, workspace, network (`10.20` and `10.21`), Key Vault (30 day soft delete, purge protection) and Static Web App, but no budget, policy or activity log of its own, because those cover the whole subscription and dev already owns them.
+The diagram shows dev. prod has the same resource groups, workspace, network (`10.20` and `10.21`), Key Vault (30 day soft delete, purge protection) and Static Web App, but no budget, policy, activity log, alerts or Defender plans of its own, because those cover the whole subscription and dev already owns them.
 
 ### Resource inventory
 
@@ -68,7 +70,8 @@ The diagram shows dev. prod has the same resource groups, workspace, network (`1
 | Subscription | Consumption budget | `budget-plat-dev-eus-001` | [modules/budget](../modules/budget/) | Free |
 | Subscription | Policy assignments | `plat-allowed-locations` and others | [modules/policy](../modules/policy/) | Free |
 | Subscription | Activity log diagnostic setting | sends to the dev workspace | [modules/log-analytics](../modules/log-analytics/) | Inside the free 5 GB |
-| Subscription | Action group and 8 activity log alerts (in the dev `core` group) | `ag-plat-dev-eus-001`, `alert-<key>-plat-dev-eus-001` | [modules/alerts](../modules/alerts/) | Free (first 1,000 emails a month) |
+| Subscription | Action group and 9 activity log alerts (in the dev `core` group) | `ag-plat-dev-eus-001`, `alert-<key>-plat-dev-eus-001` | [modules/alerts](../modules/alerts/) | Free (first 1,000 emails a month) |
+| Subscription | Defender for Cloud plans (11), all on the Free tier | not named, one per plan, for example `VirtualMachines` | [modules/defender](../modules/defender/) | Free |
 | Environment | Resource groups `core` and `app` | `rg-plat-core-dev-eus-001`, `rg-plat-app-dev-eus-001` | [modules/resource-groups](../modules/resource-groups/) | Free |
 | Environment | Log Analytics workspace | `log-plat-dev-eus-001` | [modules/log-analytics](../modules/log-analytics/) | Inside the free 5 GB |
 | Environment | Hub and spoke VNets, subnets, NSGs, peering | `vnet-plat-hub-dev-eus-001`, `vnet-plat-app-dev-eus-001` | [modules/network](../modules/network/) | Free (peering traffic is billed per GB, near zero here) |
@@ -176,6 +179,7 @@ flowchart TD
 | Azure | Policy: allowed locations, no public IPs on NICs, required tags | Changes from any source (portal, CLI, pipeline) that break the rules |
 | Azure | Budget alerts to subscription Owners | A forgotten paid resource running for a month |
 | Azure | Activity log alerts to subscription Owners | A role granted, a guardrail removed, a vault deleted or an NSG opened without anyone noticing |
+| Azure | Defender plans pinned to Free in code | A paid Defender plan switched on by hand and billed per resource |
 | After apply | Daily drift check | Portal changes going unnoticed until the next unrelated plan |
 | State | Versioning, soft delete, Entra-only auth, no public access | Lost or corrupted state, and access with a leaked account key |
 

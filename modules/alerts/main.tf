@@ -10,6 +10,8 @@
 #     (a guardrail was switched off)
 #   - someone deleted a Key Vault
 #   - someone changed or deleted an NSG rule (who can reach what changed)
+#   - someone changed a Defender for Cloud plan (a paid plan bills per
+#     resource, see modules/defender)
 #   - Azure reports an outage, a security advisory or an action you must take
 #     (Service Health)
 #

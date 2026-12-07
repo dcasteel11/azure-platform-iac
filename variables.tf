@@ -225,3 +225,9 @@ variable "alerts_enabled" {
   type        = bool
   default     = true
 }
+
+variable "defender_free_tier_enabled" {
+  description = "Manage the Microsoft Defender for Cloud plans in code, each pinned to the Free tier, so a paid plan switched on by hand shows up as drift and is reverted by the next apply. The plans cover the whole subscription, so only one environment should own them (dev in this lab)."
+  type        = bool
+  default     = true
+}

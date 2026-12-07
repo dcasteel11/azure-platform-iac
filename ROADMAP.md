@@ -19,6 +19,7 @@ The platform is built one step at a time. Each step is a working, validated chan
 ## Extensions
 
 - [x] **14. Security and Service Health alerts** - one action group that emails subscription Owners (extra addresses from `BUDGET_ALERT_EMAILS`), free activity log alerts on role assignment changes, policy assignment deletes and exemptions, Key Vault deletes and NSG rule changes, and a Service Health alert for incidents, required actions and security advisories; owned by dev; mock-provider unit tests (see [modules/alerts](modules/alerts/) and ADR 0015)
+- [x] **15. Defender for Cloud, free tier** - every Defender plan written in code on the Free tier (secure score and recommendations at no cost), so a paid plan switched on by hand is drift and is reverted by the next apply; a `Standard` plan needs `allow_paid_plans = true` as well; new `defender-plan-write` alert; `Microsoft.Security` registered; owned by dev; mock-provider unit tests (see [modules/defender](modules/defender/) and ADR 0016)
 
 ## Later
 
@@ -30,10 +31,9 @@ The roadmap is complete. Extensions, roughly in order:
 - Delete locks on prod resource groups (needs a role beyond Contributor for the pipeline)
 - Private endpoints: turn on the Key Vault one (already supported by the module) and add an Azure Monitor Private Link Scope for the workspace
 - Log volume alert on the workspace before the daily cap is hit (can reuse the action group from step 14)
-- Defender for Cloud (free tier)
 - Entra groups and RBAC as code
 - Turn on tag enforcement (`policy_require_tags_enforced = true`) once Policy > Compliance shows only expected exceptions, and move the assignments into one initiative if the rule list grows
-- Module tests with `terraform test` for every new module (naming, budget, resource-groups, log-analytics, network, key-vault, policy, static-web-app and alerts already have them)
+- Module tests with `terraform test` for every new module (naming, budget, resource-groups, log-analytics, network, key-vault, policy, static-web-app, alerts and defender already have them)
 - Scheduled online link check for external URLs in the docs (CI checks internal links only, see ADR 0014)
 - Custom domain for the Static Web App (free managed certificate) and a smoke test in the pipeline that checks the security headers after upload
 - Budget action group that runs automation (for example, shut down dev resources) at 100%

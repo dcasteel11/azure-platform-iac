@@ -102,6 +102,10 @@ variable "administrative_operations" {
       operation_name = "Microsoft.Network/networkSecurityGroups/securityRules/delete"
       description    = "An NSG rule was deleted."
     }
+    defender-plan-write = {
+      operation_name = "Microsoft.Security/pricings/write"
+      description    = "A Defender for Cloud plan was changed. A plan on the Standard tier is billed per resource it protects."
+    }
   }
 
   validation {

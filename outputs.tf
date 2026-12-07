@@ -84,3 +84,8 @@ output "alert_names" {
   description = "Activity log alert rules on the subscription (empty in environments where alerts_enabled = false)."
   value       = var.alerts_enabled ? module.alerts[0].alert_names : []
 }
+
+output "defender_plan_tiers" {
+  description = "Tier of every Defender for Cloud plan managed in code, for example { VirtualMachines = \"Free\" }. Empty where defender_free_tier_enabled = false."
+  value       = var.defender_free_tier_enabled ? module.defender[0].plan_tiers : {}
+}

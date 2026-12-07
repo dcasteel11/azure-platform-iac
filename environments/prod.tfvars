@@ -63,6 +63,9 @@ policy_enabled = false
 # Owned by dev (see dev.tfvars). A second set would send every email twice.
 alerts_enabled = false
 
+# Defender for Cloud plans are per subscription and owned by dev.
+defender_free_tier_enabled = false
+
 # Sample workload (step 11). The region must be one dev's policy allows, which
 # is the case while both use eastus2. The Free plan allows 10 apps per
 # subscription, so dev and prod each having one is fine.

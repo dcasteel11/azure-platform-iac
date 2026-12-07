@@ -15,6 +15,7 @@ The activity log (step 7) already records every create, change and delete, and A
 | `key-vault-delete` | `Microsoft.KeyVault/vaults/delete` | Secrets are gone until someone recovers the vault |
 | `nsg-rule-write` | `Microsoft.Network/networkSecurityGroups/securityRules/write` | Network access may have opened up |
 | `nsg-rule-delete` | `Microsoft.Network/networkSecurityGroups/securityRules/delete` | Network rules changed |
+| `defender-plan-write` | `Microsoft.Security/pricings/write` | A Defender plan changed, which may start a per-resource bill (see [modules/defender](../defender/)) |
 | `service-health` | Service Health: Incident, ActionRequired, Security | Azure outage, security advisory, or something you must act on |
 
 ## How it works
@@ -39,7 +40,7 @@ $0 for this lab. Activity log alerts are free, and an action group's first 1,000
 | `enabled` | bool | `true` | Switch every rule off without deleting it |
 | `contact_roles` | list(string) | `["Owner"]` | Owner, Contributor, Monitoring Contributor or Monitoring Reader |
 | `contact_emails` | list(string), sensitive | `[]` | Extra addresses, passed at run time only |
-| `administrative_operations` | map(object) | the 7 operations above | Key is a short label, value has `operation_name` and `description` |
+| `administrative_operations` | map(object) | the 8 operations above | Key is a short label, value has `operation_name` and `description` |
 | `service_health_events` | list(string) | `["Incident", "ActionRequired", "Security"]` | Empty list means no Service Health alert |
 | `tags` | map(string) | `{}` | For example `module.naming.tags` |
 

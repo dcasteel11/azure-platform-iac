@@ -231,3 +231,16 @@ module "alerts" {
   contact_emails      = var.budget_contact_emails
   tags                = module.naming.tags
 }
+
+# Step 15 (extension): Microsoft Defender for Cloud, free tier.
+# Every Defender plan is written in code with tier "Free". The free tier
+# (Foundational CSPM) gives a secure score and security recommendations at no
+# cost. A paid plan switched on in the portal is billed per resource, so here
+# it becomes drift: the daily drift check reports it, the next approved apply
+# sets it back to Free, and the step 14 alerts email Owners when any plan
+# changes. Plans are set per subscription, so only dev owns them (see tfvars).
+# See modules/defender/README.md and ADR 0016.
+module "defender" {
+  source = "./modules/defender"
+  count  = var.defender_free_tier_enabled ? 1 : 0
+}

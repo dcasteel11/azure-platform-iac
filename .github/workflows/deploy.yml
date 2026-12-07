@@ -129,7 +129,7 @@ jobs:
       - name: register resource providers
         timeout-minutes: 10
         run: |
-          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Web; do
+          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Security Microsoft.Web; do
             state="$(az provider show --namespace "$ns" --query registrationState --output tsv)"
             if [ "$state" != "Registered" ]; then
               echo "Registering $ns (was $state)"
@@ -240,7 +240,7 @@ jobs:
       - name: register resource providers
         timeout-minutes: 10
         run: |
-          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Web; do
+          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Security Microsoft.Web; do
             state="$(az provider show --namespace "$ns" --query registrationState --output tsv)"
             if [ "$state" != "Registered" ]; then
               echo "Registering $ns (was $state)"

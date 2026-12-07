@@ -24,13 +24,16 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Azure Policy (locations, tags, no public NIC IPs) | Done |
 | Sample workload (Static Web App, Free plan) | Done |
 | Drift detection (daily plan, issue on drift) | Done |
+| Documentation (architecture, runbook, getting started, ADRs) | Done |
+| Security and Service Health alerts (extension) | Done |
+| Defender for Cloud plans pinned to Free (extension) | Done |
 
 ## Repository layout
 
 ```text
 .
 ├── .github/
-│   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov on every push and PR
+│   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov, doc links on every push and PR
 │   ├── workflows/deploy.yml # plan on PR, approved apply on main, site upload (OIDC, no secrets)
 │   ├── workflows/drift.yml  # daily read-only plan of dev, opens or closes a "drift" issue
 │   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
@@ -38,6 +41,9 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 ├── app/                   # sample site uploaded to the Static Web App by the pipeline
 ├── environments/          # dev.tfvars and prod.tfvars, one state key each
 ├── docs/                  # architecture, runbook, getting started, ADRs
+│   ├── getting-started.md # free account to first deploy
+│   ├── architecture.md    # Mermaid diagrams of resources, identity, pipelines
+│   ├── runbook.md         # deploy, rollback, alerts, destroy
 │   └── decisions/         # Architecture Decision Records
 ├── modules/
 │   ├── naming/            # naming convention, required tags, unit tests
@@ -47,6 +53,8 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 │   ├── key-vault/         # Key Vault with RBAC, firewall, audit log, optional private endpoint, unit tests
 │   ├── policy/            # built-in Azure Policy assignments on the subscription, unit tests
 │   ├── static-web-app/    # Static Web App (Free) for the sample workload, unit tests
+│   ├── alerts/            # action group, security and Service Health activity log alerts, unit tests
+│   ├── defender/          # Defender for Cloud plans pinned to the Free tier, unit tests
 │   └── budget/            # subscription budget with email alerts, unit tests
 ├── backend.tf             # remote state in Azure Blob Storage (partial config)
 ├── main.tf                # root module that composes the platform
@@ -100,9 +108,26 @@ terraform -chdir=modules/policy test
 # unit tests for the static-web-app module (mock provider)
 terraform -chdir=modules/static-web-app init -backend=false
 terraform -chdir=modules/static-web-app test
+
+# unit tests for the alerts module (mock provider)
+terraform -chdir=modules/alerts init -backend=false
+terraform -chdir=modules/alerts test
+
+# unit tests for the defender module (mock provider)
+terraform -chdir=modules/defender init -backend=false
+terraform -chdir=modules/defender test
 ```
 
-To deploy to Azure, first run the one-time [bootstrap](bootstrap/README.md) to create remote state storage and the GitHub OIDC identity. A full walkthrough follows in `docs/getting-started.md` (roadmap step 13).
+To deploy to your own Azure subscription, follow [docs/getting-started.md](docs/getting-started.md): free account, one-time [bootstrap](bootstrap/README.md), GitHub secrets, approval gate, first deploy.
+
+## Documentation
+
+| Doc | Use it to |
+|-----|-----------|
+| [Getting started](docs/getting-started.md) | Deploy the platform into your own subscription |
+| [Architecture](docs/architecture.md) | See what is deployed and how it connects (Mermaid diagrams) |
+| [Runbook](docs/runbook.md) | Deploy, roll back, respond to alerts, destroy |
+| [Decisions](docs/decisions/README.md) | Read why each choice was made (ADRs) |
 
 ## CI checks
 
@@ -113,6 +138,7 @@ To deploy to Azure, first run the one-time [bootstrap](bootstrap/README.md) to c
 | `terraform test` | Module behaviour (names, tags, budget alerts, validation rules) | Yes |
 | TFLint | Unused code, deprecated syntax, invalid Azure SKUs | Yes |
 | Checkov | Security misconfigurations | No (soft fail while building out) |
+| lychee (offline) | Broken relative links and `#anchors` in Markdown | Yes |
 
 ## Deploy pipeline
 
@@ -149,6 +175,14 @@ A static site in [app/](app/) runs on an Azure Static Web App on the Free plan (
 ## Drift detection
 
 Drift is when Azure no longer matches the code, usually because someone changed a resource in the portal. [drift.yml](.github/workflows/drift.yml) runs `terraform plan -detailed-exitcode` for dev every day at 07:23 UTC (or on demand from the Actions tab) with the same login, state and inputs as the deploy pipeline. It never applies. Exit code 2 means drift: the job opens an issue labelled `drift` that lists what changed outside Terraform and what the next apply would do, or comments on the issue already open. The first clean run closes it. The issue shows resource addresses only, because the repo is public; the full plan stays in the run log, where GitHub masks the secrets. See [ADR 0013](docs/decisions/0013-scheduled-drift-detection.md).
+
+## Security alerts
+
+[modules/alerts](modules/alerts/) emails subscription Owners within minutes when a role is granted or removed, a policy assignment is deleted or exempted, a Key Vault is deleted, or an NSG rule changes, and when Azure Service Health reports an outage, a security advisory or an action you must take. The rules are activity log alerts on the whole subscription, so they also catch changes made in the portal and on resources Terraform does not manage, which the daily drift check cannot see. dev owns them, like the budget. Activity log alerts are free, and so are the first 1,000 emails a month. See [ADR 0015](docs/decisions/0015-activity-log-security-alerts.md).
+
+## Defender for Cloud
+
+Defender for Cloud's free tier gives a secure score and security recommendations at no cost; its paid plans are billed per resource and can be switched on by anyone with Contributor. [modules/defender](modules/defender/) writes every plan into code on the Free tier, so a paid plan turned on in the portal shows up in the daily drift issue, sends a `defender-plan-write` alert email, and is set back to Free by the next approved apply. Choosing a paid plan on purpose takes two changes in one pull request: the plan's tier and `allow_paid_plans = true`. dev owns the plans. See [ADR 0016](docs/decisions/0016-defender-free-tier-as-code.md).
 
 ## Naming and tags
 

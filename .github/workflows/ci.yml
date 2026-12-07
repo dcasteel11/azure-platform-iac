@@ -100,3 +100,20 @@ jobs:
           framework: terraform,github_actions
           soft_fail: true
           quiet: true
+
+  docs:
+    name: docs links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Checks every Markdown file: relative links must point to a file that
+      # exists, and #anchors to a heading that exists. --offline skips
+      # external URLs, so the check needs no network and never fails because
+      # a third-party site is slow. See ADR 0014.
+      # Run it locally with: lychee --offline --include-fragments './**/*.md'
+      - name: check links
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --include-fragments --no-progress './**/*.md'
+          fail: true

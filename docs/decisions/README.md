@@ -22,6 +22,7 @@ An ADR captures one significant decision: the context, what was decided, and the
 | [0014](0014-docs-as-code.md) | Docs as code, with links checked in CI | Accepted |
 | [0015](0015-activity-log-security-alerts.md) | Free activity log alerts for security changes and Service Health | Accepted |
 | [0016](0016-defender-free-tier-as-code.md) | Defender for Cloud plans pinned to Free in code | Accepted |
+| [0017](0017-post-deploy-smoke-test.md) | Smoke test the live site after every deploy | Accepted |
 
 ## Template
 

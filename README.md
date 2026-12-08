@@ -27,6 +27,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Documentation (architecture, runbook, getting started, ADRs) | Done |
 | Security and Service Health alerts (extension) | Done |
 | Defender for Cloud plans pinned to Free (extension) | Done |
+| Post-deploy smoke test of the site (extension) | Done |
 
 ## Repository layout
 
@@ -39,6 +40,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 │   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
 ├── bootstrap/             # one-time script: state storage and GitHub OIDC identity
 ├── app/                   # sample site uploaded to the Static Web App by the pipeline
+├── scripts/               # smoke-test.sh (checks the live site after deploy) and its tests
 ├── environments/          # dev.tfvars and prod.tfvars, one state key each
 ├── docs/                  # architecture, runbook, getting started, ADRs
 │   ├── getting-started.md # free account to first deploy
@@ -139,6 +141,7 @@ To deploy to your own Azure subscription, follow [docs/getting-started.md](docs/
 | TFLint | Unused code, deprecated syntax, invalid Azure SKUs | Yes |
 | Checkov | Security misconfigurations | No (soft fail while building out) |
 | lychee (offline) | Broken relative links and `#anchors` in Markdown | Yes |
+| shellcheck and smoke test tests | Shell mistakes in `scripts/`; a smoke test that would not notice a broken site | Yes |
 
 ## Deploy pipeline
 
@@ -171,6 +174,8 @@ Each environment has a Key Vault in its `core` group, built by [modules/key-vaul
 ## Sample workload
 
 A static site in [app/](app/) runs on an Azure Static Web App on the Free plan ($0), created by [modules/static-web-app](modules/static-web-app/) in each environment's `app` resource group. Terraform creates the app; after an approved apply (or when there was nothing to apply), the pipeline's `site` job reads the deployment token from Azure through OIDC and uploads the site. Security headers are set in `app/staticwebapp.config.json`. `terraform output static_web_app_url` prints the URL. See [ADR 0012](docs/decisions/0012-static-web-app-workload.md).
+
+After every upload, [scripts/smoke-test.sh](scripts/README.md) checks the live site: the home page answers 200, every header in the config is there with its exact value, a missing page gets the custom 404, and HTTP redirects to HTTPS. If a check still fails after about two minutes of retries, the `deploy site` job fails with a result table on the run page. See [ADR 0017](docs/decisions/0017-post-deploy-smoke-test.md).
 
 ## Drift detection
 

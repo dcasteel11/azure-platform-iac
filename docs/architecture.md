@@ -141,7 +141,7 @@ flowchart TD
     A["Create a branch<br/>step-NN-short-name"] --> B["Write Terraform and docs<br/>terraform fmt, validate, test locally"]
     B --> C["Push and open a pull request"]
 
-    C --> D["ci.yml (no Azure access)<br/>fmt, validate, terraform test,<br/>TFLint, Checkov, doc links"]
+    C --> D["ci.yml (no Azure access)<br/>fmt, validate, terraform test,<br/>TFLint, Checkov, doc links,<br/>smoke test script tests"]
     C --> E["deploy.yml check job<br/>are Azure secrets and variables set?"]
     E -- "no (forks, new clones)" --> E2["Skip plan and apply with a notice<br/>run stays green"]
     E -- yes --> F["deploy.yml plan job<br/>OIDC login (pull request subject)<br/>terraform init with remote state<br/>terraform plan"]
@@ -159,7 +159,8 @@ flowchart TD
     M -- reject --> N["Nothing applied"]
     M -- approve --> O["OIDC login as environment:production<br/>terraform apply of the saved plan only"]
     O --> S
-    S --> P["Azure matches main<br/>state versioned in blob storage"]
+    S --> T["smoke test the live site<br/>status, headers, 404, HTTPS"]
+    T --> P["Azure matches main<br/>state versioned in blob storage"]
 
     P --> Q["drift.yml every day<br/>plan -detailed-exitcode"]
     Q -- "exit 0" --> Q0["Close any open drift issue"]
@@ -180,6 +181,7 @@ flowchart TD
 | Azure | Budget alerts to subscription Owners | A forgotten paid resource running for a month |
 | Azure | Activity log alerts to subscription Owners | A role granted, a guardrail removed, a vault deleted or an NSG opened without anyone noticing |
 | Azure | Defender plans pinned to Free in code | A paid Defender plan switched on by hand and billed per resource |
+| After upload | Smoke test of the live site against `staticwebapp.config.json` | A deploy that leaves the site down, drops or weakens a security header, or loses the custom 404 page while the pipeline stays green |
 | After apply | Daily drift check | Portal changes going unnoticed until the next unrelated plan |
 | State | Versioning, soft delete, Entra-only auth, no public access | Lost or corrupted state, and access with a leaked account key |
 

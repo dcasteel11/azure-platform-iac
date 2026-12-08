@@ -17,7 +17,8 @@
 #   push to main  -> plan, then apply that exact plan after approval in the
 #                    "production" GitHub environment, then upload the site in
 #                    app/ to the Static Web App (also when there was nothing
-#                    to apply, so content-only changes go out)
+#                    to apply, so content-only changes go out), then
+#                    smoke test the live site (scripts/smoke-test.sh)
 # -----------------------------------------------------------------------------
 name: deploy
 
@@ -341,3 +342,15 @@ jobs:
       - name: site summary
         if: steps.app.outputs.found == 'true'
         run: echo "Site deployed to ${{ steps.app.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"
+
+      # Check the live site, not just that the upload finished: home page 200,
+      # every header in app/staticwebapp.config.json with its exact value, the
+      # custom 404 page and the HTTP to HTTPS redirect. Retries for about two
+      # minutes while the new content reaches every edge, then fails the job
+      # with a result table on the run page. See scripts/README.md.
+      - name: smoke test
+        if: steps.app.outputs.found == 'true'
+        timeout-minutes: 5
+        env:
+          SITE_URL: ${{ steps.app.outputs.url }}
+        run: scripts/smoke-test.sh "$SITE_URL" app/staticwebapp.config.json

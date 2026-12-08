@@ -61,7 +61,7 @@ Every procedure below ends in a plan. Read the summary line first, then each res
 3. Open the `deploy` run and read the **Terraform plan** in the run summary (see the table above).
 4. Merge. The `deploy` run on `main` plans again and stops at **terraform apply** with *Waiting for review*.
 5. Click **Review deployments**, tick `production`, **Approve and deploy**.
-6. Check it worked: the apply log ends with `Apply complete! Resources: N added, N changed, N destroyed.`, then the `deploy site` job prints the site URL in its summary.
+6. Check it worked: the apply log ends with `Apply complete! Resources: N added, N changed, N destroyed.`, then the `deploy site` job prints the site URL and a smoke test table with every check `PASS` in its summary.
 
 If the plan on `main` has no changes, apply is skipped (shown grey) and only the site is uploaded. That is expected for docs or `app/` changes.
 
@@ -186,6 +186,7 @@ The first apply of the defender module sends one such email per plan (11). That 
 | `MissingSubscriptionRegistration` | `terraform apply` | The subscription is not registered for a service. Add the namespace to `resource_providers_to_register` in [providers.tf](../providers.tf) and to the `register resource providers` step in [deploy.yml](../.github/workflows/deploy.yml) |
 | `RequestDisallowedByPolicy` | `terraform apply` | Azure Policy blocked the request: a region outside the allowed list, or a public IP on a NIC. Fix the code; do not remove the policy to get past it |
 | `deploy site` says there is no site to deploy | `deploy site` | `static_web_app_enabled` is false, or the first apply has not run yet |
+| `Smoke test failed after 8 rounds` | `deploy site` / `smoke test` | The live site does not match `app/staticwebapp.config.json`. The run summary table names the failing check. A header `FAIL` usually means a typo or a JSON mistake in the config; fix it and merge, the next deploy re-uploads. If every check fails with HTTP `000`, the site is unreachable: check the app in the portal and [Azure status](https://azure.status.microsoft/). See [scripts/README.md](../scripts/README.md) |
 
 ### Clear a stuck lock
 

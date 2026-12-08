@@ -117,3 +117,22 @@ jobs:
         with:
           args: --offline --include-fragments --no-progress './**/*.md'
           fail: true
+
+  scripts:
+    name: smoke test script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # shellcheck catches quoting and error-handling mistakes in the shell
+      # scripts. It is preinstalled on GitHub's Ubuntu runners.
+      - name: shellcheck
+        run: shellcheck scripts/*.sh scripts/tests/*.sh
+
+      # Runs scripts/smoke-test.sh against a local fake of the Static Web App
+      # (scripts/tests/fake_site.py): it must pass on a correct site and fail
+      # on a missing header, a wrong header value, the wrong 404 page and a
+      # site that is down. No Azure needed.
+      # Run it locally with: scripts/tests/test-smoke-test.sh
+      - name: smoke test tests
+        run: scripts/tests/test-smoke-test.sh

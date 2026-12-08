@@ -89,7 +89,7 @@ If a step fails, the [pipeline failures table](runbook.md#pipeline-failures) lis
 
 ## 7. Check that it worked
 
-- **Site:** open the URL from the `deploy site` summary. You should see the sample page over HTTPS.
+- **Site:** open the URL from the `deploy site` summary. You should see the sample page over HTTPS. The same summary has a smoke test table; every row should say `PASS`.
 - **Portal:** Resource groups shows `rg-plat-core-dev-eus-001` and `rg-plat-app-dev-eus-001`, each resource tagged with `environment`, `workload`, `owner`, `cost-center` and `managed-by`.
 - **Guardrails:** Policy > **Assignments** lists the `plat-` assignments. Compliance results take up to a day to appear. Cost Management > **Budgets** shows `budget-plat-dev-eus-001`.
 - **Logs:** open the workspace `log-plat-dev-eus-001` > **Logs** and run `AzureActivity | take 10`. Entries can take 15 minutes to arrive.

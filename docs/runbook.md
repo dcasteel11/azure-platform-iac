@@ -1,0 +1,230 @@
+# Runbook
+
+How to deploy, roll back, recover and destroy the platform. Every procedure says what to run, what to check, and how you know it worked. For a first-time setup start with [getting started](getting-started.md); for how the pieces fit see [architecture](architecture.md).
+
+## Before you start
+
+Most procedures go through the pipeline and need only a browser. The ones marked **local** need a shell with Terraform 1.9 or later and the Azure CLI. [Azure Cloud Shell](https://shell.azure.com) (Bash) has both.
+
+```bash
+git clone https://github.com/dcasteel11/azure-platform-iac.git
+cd azure-platform-iac
+az login                       # not needed in Cloud Shell
+export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+```
+
+Local commands also need `backend.hcl`, which [bootstrap.sh](../bootstrap/bootstrap.sh) writes. It is not in Git. If you lost it, run the bootstrap again (it changes nothing that already exists) or write it by hand:
+
+```hcl
+resource_group_name  = "rg-plat-tfstate-eus-001"
+storage_account_name = "stplattfstateeus001<suffix>"
+container_name       = "tfstate"
+key                  = "platform.dev.tfstate"
+```
+
+Then point Terraform at one environment's state. Always pass the key, so you know which state you are touching:
+
+```bash
+# dev
+terraform init -reconfigure -backend-config=backend.hcl -backend-config="key=platform.dev.tfstate"
+# prod
+terraform init -reconfigure -backend-config=backend.hcl -backend-config="key=platform.prod.tfstate"
+```
+
+## Reading a plan
+
+Every procedure below ends in a plan. Read the summary line first, then each resource:
+
+| Symbol | Meaning | What to check |
+|--------|---------|---------------|
+| `+` create | A new resource | Expected from your change? |
+| `~` update in-place | An attribute changes, the resource stays | Only the attributes you meant to change |
+| `-/+` replace | Deleted and created again | Look for `# forces replacement`. A replaced Key Vault or VNet is an outage, so stop and ask why |
+| `-` destroy | Removed | Never expected in a normal change unless you removed code |
+| `<=` read | A data source | Harmless |
+
+`Plan: 0 to add, 0 to change, 0 to destroy` (or `No changes.`) means Azure already matches the code. A section called **Objects have changed outside of Terraform** means someone changed Azure directly; see [Drift issue](#drift-issue).
+
+## Deploy
+
+### Dev through the pipeline (normal path)
+
+1. Create a branch, make the change, run the local checks:
+
+   ```bash
+   git switch -c my-change
+   terraform fmt -recursive
+   terraform init -backend=false && terraform validate
+   ```
+
+2. Push and open a pull request. Wait for `ci` and `deploy / terraform plan` to go green.
+3. Open the `deploy` run and read the **Terraform plan** in the run summary (see the table above).
+4. Merge. The `deploy` run on `main` plans again and stops at **terraform apply** with *Waiting for review*.
+5. Click **Review deployments**, tick `production`, **Approve and deploy**.
+6. Check it worked: the apply log ends with `Apply complete! Resources: N added, N changed, N destroyed.`, then the `deploy site` job prints the site URL and a smoke test table with every check `PASS` in its summary.
+
+If the plan on `main` has no changes, apply is skipped (shown grey) and only the site is uploaded. That is expected for docs or `app/` changes.
+
+### Re-run a deploy without a code change
+
+Actions > **deploy** > **Run workflow** > branch `main`. Use it after fixing something in Azure or GitHub settings (a role, a secret) that made the last run fail. A saved plan is only valid for the run that made it, so re-run the whole workflow, not just the failed apply job.
+
+### Prod (local)
+
+The pipeline deploys dev only, so prod is applied from Cloud Shell or a laptop with your own login:
+
+```bash
+terraform init -reconfigure -backend-config=backend.hcl -backend-config="key=platform.prod.tfstate"
+terraform plan -var-file=environments/prod.tfvars -out=prod.tfplan
+terraform apply prod.tfplan
+```
+
+Apply only from `main` with a clean `git status`, so prod always matches reviewed code. `*.tfplan` files are ignored by Git; delete them afterwards because they can hold sensitive values.
+
+## Roll back
+
+Pick the first option that fits. They are in order of safety.
+
+### 1. Revert the change in Git (preferred)
+
+The code on `main` is the source of truth, so the cleanest rollback is a new commit that undoes the bad one, through the normal review and approval:
+
+```bash
+git switch main && git pull
+git log --oneline -5                 # find the merge commit of the bad change
+git switch -c revert-bad-change
+git revert -m 1 <merge-commit-sha>   # -m 1 keeps main's side of the merge
+git push -u origin revert-bad-change
+```
+
+Open a pull request, check that its plan undoes exactly the bad change, merge and approve. Not everything comes back this way: a deleted resource is created again empty (see the next section).
+
+### 2. Recover a deleted Key Vault or secret
+
+Key Vault keeps deleted vaults and secrets for the soft delete period (dev 7 days, prod 30 days).
+
+- **Vault deleted** (by a destroy or in the portal): run the deploy again. `recover_soft_deleted_key_vaults = true` in [providers.tf](../providers.tf) makes Terraform recover the vault and its secrets instead of failing on the name. To recover by hand: portal > Key vaults > **Manage deleted vaults**.
+- **One secret deleted**:
+
+  ```bash
+  az keyvault secret list-deleted --vault-name <vault-name> --query "[].name" -o tsv
+  az keyvault secret recover --vault-name <vault-name> --name <secret-name>
+  ```
+
+  You need a Key Vault role that allows recovery, for example Key Vault Secrets Officer.
+
+### 3. Restore an earlier state file (last resort)
+
+Only when the state itself is wrong (for example a bad `terraform state rm` or `import`). Blob versioning keeps every earlier version of the state.
+
+1. Make sure nothing is running: no `deploy` or `drift` run in progress.
+2. Keep a copy of the current state: `terraform state pull > state-backup.json`.
+3. List the versions:
+
+   ```bash
+   az storage blob list --account-name <state-account> --container-name tfstate \
+     --prefix platform.dev.tfstate --include v --auth-mode login \
+     --query "[].{version:versionId, current:isCurrentVersion, modified:properties.lastModified}" -o table
+   ```
+
+4. In the portal: storage account > Containers > `tfstate` > `platform.dev.tfstate` > **Versions**, select the version from before the mistake, **Make current version**.
+5. Run `terraform plan -var-file=environments/dev.tfvars`. It should show only the difference between that state and Azure, never a surprise destroy. If it does show one, make the backup current again.
+
+Delete `state-backup.json` afterwards. State files can contain secrets.
+
+## Respond to an alert
+
+### Drift issue
+
+The daily [drift check](../.github/workflows/drift.yml) opened (or commented on) an issue labelled `drift`.
+
+1. Open the linked run and read the full plan in the log.
+2. **Changed outside Terraform** lists what someone changed in the portal or CLI. Decide:
+   - The change was a mistake: Actions > **deploy** > **Run workflow** on `main` and approve. Terraform puts it back.
+   - The change should stay: make the same change in code through a pull request. Once applied, the plan is clean.
+3. **Planned changes** with nothing outside Terraform usually means a merged change waiting for approval. Approve or reject the waiting deploy.
+4. The next clean drift run closes the issue. To check right away: Actions > **drift** > **Run workflow**.
+
+### Budget email
+
+Azure emails subscription Owners at 50% and 80% of the monthly budget and when the forecast reaches 100%.
+
+1. Portal > Cost Management > **Cost analysis**, group by **Resource** to find what costs money.
+2. If it is not in this repo, it was created by hand: delete it. If it is, decide whether to turn it off in tfvars (for example `key_vault_private_endpoint_enabled = false`) and deploy.
+
+### Security alert email
+
+An email from the `plat-alerts` action group means one of the watched operations succeeded (see [modules/alerts](../modules/alerts/README.md)), or Azure posted a Service Health notice.
+
+1. Open the link in the email, or portal > Monitor > **Activity log**, and find the entry. **Event initiated by** shows who made the change.
+2. If it was the pipeline's identity during an approved deploy, it is expected (Key Vault role assignments and NSG rules are managed in code). Nothing to do.
+3. If it was a person:
+   - Expected (for example you granted yourself a Key Vault role in the portal): bring it into code through a pull request, or remove it.
+   - Not expected: remove the role assignment or exemption, restore the policy assignment or NSG rule by running the deploy workflow on `main`, and recover a deleted Key Vault from Key vaults > **Manage deleted vaults**. Then find out how the account was used.
+4. Service Health: read the notice in portal > Service Health. **Action required** notices usually have a deadline.
+
+For a large planned change that would send many emails, add `enabled = false` to the `module "alerts"` block in [main.tf](../main.tf) in the same pull request and remove it in the next one.
+
+### Defender plan changed
+
+A `defender-plan-write` email, or a drift issue that lists `module.defender[0].azurerm_security_center_subscription_pricing.this["<plan>"]`, means a Defender for Cloud plan changed outside Terraform, usually a paid plan switched on in the portal.
+
+1. Portal > Microsoft Defender for Cloud > **Environment settings** > the subscription > **Defender plans** shows which plan is **On**.
+2. Not wanted (the usual case on a free account): Actions > **deploy** > **Run workflow** on `main` and approve. The apply sets the plan back to Free. Paid plans bill for the time they are on, so do this the same day.
+3. Wanted: change that plan to `Standard` in code and set `allow_paid_plans = true` (see [modules/defender](../modules/defender/README.md)), through a pull request.
+
+The first apply of the defender module sends one such email per plan (11). That is expected.
+
+### Pipeline failures
+
+| Error | Where | Cause and fix |
+|-------|-------|---------------|
+| `AADSTS700213: No matching federated identity record` | `azure login (OIDC)` | The token subject does not match a federated credential. See [bootstrap troubleshooting](../bootstrap/README.md#troubleshooting) |
+| `AuthorizationPermissionMismatch` | `check state access` | The pipeline identity lacks Storage Blob Data Contributor on the state account, or it was granted minutes ago. Run the bootstrap again, wait 5 minutes, re-run |
+| `Error acquiring the state lock` | `terraform plan` or `apply` | Another run holds the lock. Wait for it. If no run is active (a run was killed), see [Clear a stuck lock](#clear-a-stuck-lock) |
+| `Saved plan is stale` | `terraform apply` | State changed after the plan was made (another apply, or a drift fix). Re-run the whole workflow and approve the new plan |
+| `MissingSubscriptionRegistration` | `terraform apply` | The subscription is not registered for a service. Add the namespace to `resource_providers_to_register` in [providers.tf](../providers.tf) and to the `register resource providers` step in [deploy.yml](../.github/workflows/deploy.yml) |
+| `RequestDisallowedByPolicy` | `terraform apply` | Azure Policy blocked the request: a region outside the allowed list, or a public IP on a NIC. Fix the code; do not remove the policy to get past it |
+| `deploy site` says there is no site to deploy | `deploy site` | `static_web_app_enabled` is false, or the first apply has not run yet |
+| `Smoke test failed after 8 rounds` | `deploy site` / `smoke test` | The live site does not match `app/staticwebapp.config.json`. The run summary table names the failing check. A header `FAIL` usually means a typo or a JSON mistake in the config; fix it and merge, the next deploy re-uploads. If every check fails with HTTP `000`, the site is unreachable: check the app in the portal and [Azure status](https://azure.status.microsoft/). See [scripts/README.md](../scripts/README.md) |
+
+### Clear a stuck lock
+
+**Local.** Only when you are sure no run is active (check the Actions tab), because two runs writing state at once can corrupt it.
+
+```bash
+terraform init -reconfigure -backend-config=backend.hcl -backend-config="key=platform.dev.tfstate"
+terraform plan -var-file=environments/dev.tfvars    # prints the lock ID in the error
+terraform force-unlock <LOCK_ID>
+```
+
+The lock is a lease on the state blob, so the portal shows the blob as **Leased** until it is cleared.
+
+## Destroy
+
+Removes everything Terraform created, for example to stop all costs after a demo. The bootstrap resources are removed last, separately. **Local.**
+
+1. Stop the pipelines from putting things back: Actions > **drift** > **...** > **Disable workflow**, and do not merge anything to `main` until you are done.
+2. Destroy prod first, then dev. dev owns the subscription guardrails (budget, policy, activity log), so they stay in place until the end.
+
+   ```bash
+   # prod
+   terraform init -reconfigure -backend-config=backend.hcl -backend-config="key=platform.prod.tfstate"
+   terraform plan -destroy -var-file=environments/prod.tfvars -out=destroy.tfplan
+   terraform apply destroy.tfplan
+
+   # dev
+   terraform init -reconfigure -backend-config=backend.hcl -backend-config="key=platform.dev.tfstate"
+   terraform plan -destroy -var-file=environments/dev.tfvars -out=destroy.tfplan
+   terraform apply destroy.tfplan
+   ```
+
+   Read each destroy plan before applying: every line should be `-` destroy, and the count should match what you expect.
+3. Check it worked: `Destroy complete!`, then `terraform state list` prints nothing, and the portal shows no `rg-plat-core-*` or `rg-plat-app-*` resource groups.
+4. Remove the bootstrap resources (state account and GitHub identity) only if you are finished with the platform. See [Remove everything](../bootstrap/README.md#remove-everything).
+
+What stays behind after a destroy:
+
+- **Soft-deleted Key Vaults.** The provider is set not to purge them, so a mistaken destroy can be undone. The name stays reserved for the retention period (dev 7 days, prod 30 days). Deploying again recovers the vault. prod has purge protection, so nobody can purge it early, not even an Owner.
+- **`NetworkWatcherRG`.** Azure creates it on its own when the first VNet appears. It is free; delete it in the portal if you want.
+- **The state blobs.** They remain in the `tfstate` container, nearly empty, until you delete the bootstrap resource group.

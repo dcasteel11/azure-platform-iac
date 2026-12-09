@@ -145,6 +145,14 @@ The daily [drift check](../.github/workflows/drift.yml) opened (or commented on)
 3. **Planned changes** with nothing outside Terraform usually means a merged change waiting for approval. Approve or reject the waiting deploy.
 4. The next clean drift run closes the issue. To check right away: Actions > **drift** > **Run workflow**.
 
+### Site issue
+
+The daily `live site check` job in [drift.yml](../.github/workflows/drift.yml) opened (or commented on) an issue labelled `site`. The issue has the smoke test table; the `FAIL` rows say what is wrong.
+
+1. One header `FAIL`: compare the live headers with `app/staticwebapp.config.json`. If a merged change to that file is still waiting for approval in the deploy workflow, approve it; otherwise Actions > **deploy** > **Run workflow** on `main` uploads `app/` again and re-tests it.
+2. Every check `FAIL` with a connection error: the site is down or gone. Check the Static Web App in the `app` resource group and the Service Health alert email (step 14). If the app was deleted, the drift issue will list it too; a deploy run puts it back.
+3. To check right away after a fix: Actions > **drift** > **Run workflow**. A passing check closes the issue.
+
 ### Budget email
 
 Azure emails subscription Owners at 50% and 80% of the monthly budget and when the forecast reaches 100%.

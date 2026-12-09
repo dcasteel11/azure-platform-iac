@@ -130,7 +130,7 @@ Entra ID only accepts a token whose subject exactly matches one federated creden
 |----------|---------|---------------|--------------|
 | [ci.yml](../.github/workflows/ci.yml) | Every push to `main` and every pull request | No | `terraform fmt -check`, `validate`, `terraform test` for every module, TFLint, Checkov (soft fail), and a Markdown link check of the docs |
 | [deploy.yml](../.github/workflows/deploy.yml) | Pull requests, push to `main`, manual | Yes (OIDC) | Plan on pull requests. On `main`: plan, save the plan, wait for approval in `production`, apply that saved plan, then upload [app/](../app/) to the Static Web App |
-| [drift.yml](../.github/workflows/drift.yml) | Daily at 07:23 UTC, manual | Yes, read only | `terraform plan -detailed-exitcode` of dev. Opens or comments on one issue labelled `drift`, closes it on the first clean run |
+| [drift.yml](../.github/workflows/drift.yml) | Daily at 07:23 UTC, manual | Yes, read only | `terraform plan -detailed-exitcode` of dev. Opens or comments on one issue labelled `drift`, closes it on the first clean run. A second job runs the site smoke test and does the same with an issue labelled `site` |
 
 Both Azure workflows skip with a notice when the secrets and state variables are not set, so forks and fresh clones stay green.
 
@@ -165,6 +165,9 @@ flowchart TD
     P --> Q["drift.yml every day<br/>plan -detailed-exitcode"]
     Q -- "exit 0" --> Q0["Close any open drift issue"]
     Q -- "exit 2" --> Q2["Open or update the drift issue"]
+    P --> R["drift.yml live site check<br/>same smoke test every day"]
+    R -- pass --> R0["Close any open site issue"]
+    R -- fail --> R2["Open or update the site issue,<br/>run fails"]
 ```
 
 ### Controls along the path
@@ -183,6 +186,7 @@ flowchart TD
 | Azure | Defender plans pinned to Free in code | A paid Defender plan switched on by hand and billed per resource |
 | After upload | Smoke test of the live site against `staticwebapp.config.json` | A deploy that leaves the site down, drops or weakens a security header, or loses the custom 404 page while the pipeline stays green |
 | After apply | Daily drift check | Portal changes going unnoticed until the next unrelated plan |
+| After apply | Daily live site check | A site that breaks between deploys going unnoticed |
 | State | Versioning, soft delete, Entra-only auth, no public access | Lost or corrupted state, and access with a leaked account key |
 
 ## Design decisions
@@ -203,6 +207,10 @@ Each significant choice has its own record in [decisions/](decisions/README.md):
 - [0012](decisions/0012-static-web-app-workload.md) Static Web App (Free) as the sample workload
 - [0013](decisions/0013-scheduled-drift-detection.md) Daily read-only drift check
 - [0014](decisions/0014-docs-as-code.md) Docs as code, with links checked in CI
+- [0015](decisions/0015-activity-log-security-alerts.md) Free activity log alerts for security changes and Service Health
+- [0016](decisions/0016-defender-free-tier-as-code.md) Defender for Cloud plans pinned to Free in code
+- [0017](decisions/0017-post-deploy-smoke-test.md) Smoke test the live site after every deploy
+- [0018](decisions/0018-daily-live-site-check.md) Run the site smoke test every day, with one self-closing issue
 
 ## Lessons learned while building
 

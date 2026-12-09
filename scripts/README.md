@@ -42,7 +42,7 @@ scripts/smoke-test.sh "$(terraform output -raw static_web_app_url)"
 SMOKE_ATTEMPTS=1 scripts/smoke-test.sh https://<name>.azurestaticapps.net
 ```
 
-In the pipeline it is the last step of the `deploy site` job in [deploy.yml](../.github/workflows/deploy.yml).
+In the pipeline it is the last step of the `deploy site` job in [deploy.yml](../.github/workflows/deploy.yml). It also runs every day in the `live site check` job of [drift.yml](../.github/workflows/drift.yml) with `SMOKE_ATTEMPTS=3` and `SMOKE_WAIT=20`; there the result table is also posted to an issue labelled `site` when a check fails (see [ADR 0018](../docs/decisions/0018-daily-live-site-check.md)).
 
 ### Design notes
 

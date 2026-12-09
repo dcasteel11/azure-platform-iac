@@ -21,6 +21,7 @@ The platform is built one step at a time. Each step is a working, validated chan
 - [x] **14. Security and Service Health alerts** - one action group that emails subscription Owners (extra addresses from `BUDGET_ALERT_EMAILS`), free activity log alerts on role assignment changes, policy assignment deletes and exemptions, Key Vault deletes and NSG rule changes, and a Service Health alert for incidents, required actions and security advisories; owned by dev; mock-provider unit tests (see [modules/alerts](modules/alerts/) and ADR 0015)
 - [x] **15. Defender for Cloud, free tier** - every Defender plan written in code on the Free tier (secure score and recommendations at no cost), so a paid plan switched on by hand is drift and is reverted by the next apply; a `Standard` plan needs `allow_paid_plans = true` as well; new `defender-plan-write` alert; `Microsoft.Security` registered; owned by dev; mock-provider unit tests (see [modules/defender](modules/defender/) and ADR 0016)
 - [x] **16. Post-deploy smoke test** - after every site upload, `scripts/smoke-test.sh` checks the live site: home page 200, every header in `staticwebapp.config.json` with its exact value, the custom 404 page and the HTTP to HTTPS redirect, with about two minutes of retries and a result table on the run page; CI lints it with shellcheck and tests it against a local fake site that must make it fail on each kind of breakage (see [scripts/](scripts/README.md) and ADR 0017)
+- [x] **17. Daily live site check** - a `live site check` job in the daily drift workflow reads the site URL from state and runs the same smoke test (3 rounds, 20 seconds apart); a failure opens or comments on one issue labelled `site` with the result table and fails the run, the first passing check closes it; independent of the drift job so a failed plan cannot hide a broken site (see [drift.yml](.github/workflows/drift.yml) and ADR 0018)
 
 ## Later
 
@@ -37,5 +38,5 @@ The roadmap is complete. Extensions, roughly in order:
 - Module tests with `terraform test` for every new module (naming, budget, resource-groups, log-analytics, network, key-vault, policy, static-web-app, alerts and defender already have them)
 - Scheduled online link check for external URLs in the docs (CI checks internal links only, see ADR 0014)
 - Custom domain for the Static Web App (free managed certificate), added to the smoke test
-- Run the smoke test on a schedule as well (for example in the daily drift workflow), to catch a site change made outside a deploy
+- Share the Azure login, init and issue steps of deploy.yml and drift.yml in one composite action, so the inputs cannot drift apart
 - Budget action group that runs automation (for example, shut down dev resources) at 100%

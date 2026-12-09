@@ -61,6 +61,14 @@ key_vault_private_endpoint_enabled   = false
 policy_enabled               = true
 policy_require_tags_enforced = false
 
+# Security and service health alerts (step 14). Activity log alerts watch the
+# whole subscription, so dev owns them like the budget and policy.
+alerts_enabled = true
+
+# Defender for Cloud plans (step 15), pinned to the Free tier. Plans are set
+# per subscription, so dev owns them like the alerts.
+defender_free_tier_enabled = true
+
 # Sample workload (step 11): a Static Web App on the Free plan. East US has no
 # Static Web Apps, so it lives in eastus2; the policy above allows that region
 # automatically while the app is enabled.

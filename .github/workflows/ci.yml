@@ -100,3 +100,39 @@ jobs:
           framework: terraform,github_actions
           soft_fail: true
           quiet: true
+
+  docs:
+    name: docs links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Checks every Markdown file: relative links must point to a file that
+      # exists, and #anchors to a heading that exists. --offline skips
+      # external URLs, so the check needs no network and never fails because
+      # a third-party site is slow. See ADR 0014.
+      # Run it locally with: lychee --offline --include-fragments './**/*.md'
+      - name: check links
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --include-fragments --no-progress './**/*.md'
+          fail: true
+
+  scripts:
+    name: smoke test script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # shellcheck catches quoting and error-handling mistakes in the shell
+      # scripts. It is preinstalled on GitHub's Ubuntu runners.
+      - name: shellcheck
+        run: shellcheck scripts/*.sh scripts/tests/*.sh
+
+      # Runs scripts/smoke-test.sh against a local fake of the Static Web App
+      # (scripts/tests/fake_site.py): it must pass on a correct site and fail
+      # on a missing header, a wrong header value, the wrong 404 page and a
+      # site that is down. No Azure needed.
+      # Run it locally with: scripts/tests/test-smoke-test.sh
+      - name: smoke test tests
+        run: scripts/tests/test-smoke-test.sh

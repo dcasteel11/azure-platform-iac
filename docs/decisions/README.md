@@ -19,6 +19,11 @@ An ADR captures one significant decision: the context, what was decided, and the
 | [0011](0011-azure-policy-and-delegated-role-assignments.md) | Built-in Azure Policy assignments in code, and a pipeline that may grant only Key Vault roles | Accepted |
 | [0012](0012-static-web-app-workload.md) | Static Web App (Free) as the sample workload, with content deployed by the pipeline | Accepted |
 | [0013](0013-scheduled-drift-detection.md) | Daily read-only drift check that opens and closes one GitHub issue | Accepted |
+| [0014](0014-docs-as-code.md) | Docs as code, with links checked in CI | Accepted |
+| [0015](0015-activity-log-security-alerts.md) | Free activity log alerts for security changes and Service Health | Accepted |
+| [0016](0016-defender-free-tier-as-code.md) | Defender for Cloud plans pinned to Free in code | Accepted |
+| [0017](0017-post-deploy-smoke-test.md) | Smoke test the live site after every deploy | Accepted |
+| [0018](0018-daily-live-site-check.md) | Run the site smoke test every day, with one self-closing issue | Accepted |
 
 ## Template
 

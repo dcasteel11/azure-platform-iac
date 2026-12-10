@@ -14,18 +14,30 @@ The platform is built one step at a time. Each step is a working, validated chan
 - [x] **10. Azure Policy and pipeline roles** - built-in assignments on the subscription: allowed locations (resources and resource groups), deny public IPs on NICs, the five required tags (audit first, then enforce); the bootstrap gives the pipeline Resource Policy Contributor and Role Based Access Control Administrator with a condition that only allows Key Vault roles, so Key Vault access is granted in code through `key_vault_role_assignments` (the `KEY_VAULT_ROLE_ASSIGNMENTS` repository variable); mock-provider unit tests (see [modules/policy](modules/policy/) and ADR 0011)
 - [x] **11. Free-tier workload** - Static Web App on the Free plan in the `app` resource group (eastus2, added to the allowed locations policy); the pipeline's `site` job uploads [app/](app/) with a deployment token read at deploy time through OIDC; security headers in `staticwebapp.config.json`; mock-provider unit tests (see [modules/static-web-app](modules/static-web-app/) and ADR 0012)
 - [x] **12. Drift detection** - daily read-only `terraform plan -detailed-exitcode` of dev with the deploy pipeline's login, state and inputs; on drift opens (or comments on) one issue labelled `drift` that separates changes made outside Terraform from planned changes, using resource addresses only; the first clean run closes it (see [drift.yml](.github/workflows/drift.yml) and ADR 0013)
-- [ ] **13. Documentation** - architecture (Mermaid), runbook, ADRs, getting started
+- [x] **13. Documentation** - [architecture](docs/architecture.md) with Mermaid diagrams of the resources, identity and pipelines; [runbook](docs/runbook.md) for deploy, rollback, alerts, stuck locks and destroy; [getting started](docs/getting-started.md) from a new free account to a first deploy; ADR 0014; a `docs links` CI job that fails on broken relative links and anchors (see [docs/](docs/README.md))
+
+## Extensions
+
+- [x] **14. Security and Service Health alerts** - one action group that emails subscription Owners (extra addresses from `BUDGET_ALERT_EMAILS`), free activity log alerts on role assignment changes, policy assignment deletes and exemptions, Key Vault deletes and NSG rule changes, and a Service Health alert for incidents, required actions and security advisories; owned by dev; mock-provider unit tests (see [modules/alerts](modules/alerts/) and ADR 0015)
+- [x] **15. Defender for Cloud, free tier** - every Defender plan written in code on the Free tier (secure score and recommendations at no cost), so a paid plan switched on by hand is drift and is reverted by the next apply; a `Standard` plan needs `allow_paid_plans = true` as well; new `defender-plan-write` alert; `Microsoft.Security` registered; owned by dev; mock-provider unit tests (see [modules/defender](modules/defender/) and ADR 0016)
+- [x] **16. Post-deploy smoke test** - after every site upload, `scripts/smoke-test.sh` checks the live site: home page 200, every header in `staticwebapp.config.json` with its exact value, the custom 404 page and the HTTP to HTTPS redirect, with about two minutes of retries and a result table on the run page; CI lints it with shellcheck and tests it against a local fake site that must make it fail on each kind of breakage (see [scripts/](scripts/README.md) and ADR 0017)
+- [x] **17. Daily live site check** - a `live site check` job in the daily drift workflow reads the site URL from state and runs the same smoke test (3 rounds, 20 seconds apart); a failure opens or comments on one issue labelled `site` with the result table and fails the run, the first passing check closes it; independent of the drift job so a failed plan cannot hide a broken site (see [drift.yml](.github/workflows/drift.yml) and ADR 0018)
+- [x] **18. Shared init action** - the Terraform install, OIDC login, state access check, provider registration and `terraform init` steps of all five Azure jobs in deploy.yml and drift.yml move into one local composite action with two switches (`check-state-access`, `register-providers`); provider list in one `PROVIDER_NAMESPACES` value; new `workflow lint` CI job runs actionlint, which also checks the inputs passed to the action; Dependabot scans the action folder (see [terraform-azure-init](.github/actions/terraform-azure-init/README.md) and ADR 0019)
 
 ## Later
+
+The roadmap is complete. Extensions, roughly in order:
+
 
 - Converge with azure-hub-spoke-terraform: widen its azurerm range to 5.x, accept existing resource groups and names, tag a release, then use it as the module source here with `moved` blocks (see ADR 0009)
 - Prod stage in the deploy pipeline: plan and apply `environments/prod.tfvars` with its own state key after dev succeeds, and add prod to the drift check as a matrix entry
 - Delete locks on prod resource groups (needs a role beyond Contributor for the pipeline)
 - Private endpoints: turn on the Key Vault one (already supported by the module) and add an Azure Monitor Private Link Scope for the workspace
-- Log volume alert on the workspace before the daily cap is hit
-- Defender for Cloud (free tier)
+- Log volume alert on the workspace before the daily cap is hit (can reuse the action group from step 14)
 - Entra groups and RBAC as code
 - Turn on tag enforcement (`policy_require_tags_enforced = true`) once Policy > Compliance shows only expected exceptions, and move the assignments into one initiative if the rule list grows
-- Module tests with `terraform test` for every new module (naming, budget, resource-groups, log-analytics, network, key-vault, policy and static-web-app already have them)
-- Custom domain for the Static Web App (free managed certificate) and a smoke test in the pipeline that checks the security headers after upload
+- Module tests with `terraform test` for every new module (naming, budget, resource-groups, log-analytics, network, key-vault, policy, static-web-app, alerts and defender already have them)
+- Scheduled online link check for external URLs in the docs (CI checks internal links only, see ADR 0014)
+- Custom domain for the Static Web App (free managed certificate), added to the smoke test
+- Share the "open, comment on or close one issue" steps of drift.yml (used by the drift and site jobs) in a second composite action, and the `check` job in a reusable workflow
 - Budget action group that runs automation (for example, shut down dev resources) at 100%

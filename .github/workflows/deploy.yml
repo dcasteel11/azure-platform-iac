@@ -17,7 +17,8 @@
 #   push to main  -> plan, then apply that exact plan after approval in the
 #                    "production" GitHub environment, then upload the site in
 #                    app/ to the Static Web App (also when there was nothing
-#                    to apply, so content-only changes go out)
+#                    to apply, so content-only changes go out), then
+#                    smoke test the live site (scripts/smoke-test.sh)
 # -----------------------------------------------------------------------------
 name: deploy
 
@@ -46,6 +47,10 @@ env:
   # file and it has its own state key, so prod can never share dev's state.
   TFVARS_FILE: "environments/dev.tfvars"
   STATE_KEY: "platform.dev.tfstate"
+  # Resource providers the plan and apply jobs register before init. Add a
+  # namespace here with the first resource that needs it (and to
+  # resource_providers_to_register in providers.tf).
+  PROVIDER_NAMESPACES: "Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Security Microsoft.Web"
   # azurerm reads these to log in with the OIDC token instead of a secret.
   ARM_USE_OIDC: "true"
   ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
@@ -92,63 +97,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: hashicorp/setup-terraform@v4
+      # Install Terraform, OIDC login, state access check, provider
+      # registration and init, shared with drift.yml. See
+      # .github/actions/terraform-azure-init/README.md.
+      - name: terraform azure init
+        uses: ./.github/actions/terraform-azure-init
         with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
-
-      # Log the Azure CLI in with the same OIDC token Terraform uses. If the
-      # federated credential does not match, this fails fast with a clear
-      # AADSTS error instead of Terraform waiting silently.
-      - name: azure login (OIDC)
-        uses: azure/login@v2
-        with:
+          terraform-version: ${{ env.TF_VERSION }}
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      # Check the state container is reachable before terraform init. A wrong
-      # account name, a missing "Storage Blob Data" role or a storage firewall
-      # shows up here as a readable error within two minutes.
-      - name: check state access
-        timeout-minutes: 2
-        run: >-
-          az storage blob list
-          --account-name "${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          --container-name "${{ vars.TFSTATE_CONTAINER }}"
-          --auth-mode login
-          --num-results 5
-          --query "[].name"
-          --output tsv
-
-      # Make sure the subscription is registered for every Azure service the
-      # platform uses. Terraform's own registration did not take effect for
-      # Microsoft.Insights on this subscription, so the pipeline does it
-      # explicitly. It is idempotent and quick when already registered.
-      # Add a namespace here with the first resource that needs it.
-      - name: register resource providers
-        timeout-minutes: 10
-        run: |
-          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Web; do
-            state="$(az provider show --namespace "$ns" --query registrationState --output tsv)"
-            if [ "$state" != "Registered" ]; then
-              echo "Registering $ns (was $state)"
-              az provider register --namespace "$ns" --wait
-            fi
-            echo "$ns: $(az provider show --namespace "$ns" --query registrationState --output tsv)"
-          done
-
-      - name: terraform init
-        timeout-minutes: 4
-        env:
-          # Re-run with "Enable debug logging" to see Terraform's own logs.
-          TF_LOG: ${{ runner.debug == '1' && 'DEBUG' || '' }}
-        run: >-
-          terraform init
-          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
-          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
-          -backend-config="key=${{ env.STATE_KEY }}"
+          state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          state-container: ${{ vars.TFSTATE_CONTAINER }}
+          state-key: ${{ env.STATE_KEY }}
+          register-providers: ${{ env.PROVIDER_NAMESPACES }}
 
       # -detailed-exitcode: 0 = no changes, 1 = error, 2 = changes to apply.
       - name: terraform plan
@@ -199,67 +162,25 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: hashicorp/setup-terraform@v4
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
-
       - uses: actions/download-artifact@v4
         with:
           name: tfplan
 
-      # Log the Azure CLI in with the same OIDC token Terraform uses. If the
-      # federated credential does not match, this fails fast with a clear
-      # AADSTS error instead of Terraform waiting silently.
-      - name: azure login (OIDC)
-        uses: azure/login@v2
+      # Install Terraform, OIDC login, state access check, provider
+      # registration and init, shared with drift.yml. See
+      # .github/actions/terraform-azure-init/README.md.
+      - name: terraform azure init
+        uses: ./.github/actions/terraform-azure-init
         with:
+          terraform-version: ${{ env.TF_VERSION }}
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      # Check the state container is reachable before terraform init. A wrong
-      # account name, a missing "Storage Blob Data" role or a storage firewall
-      # shows up here as a readable error within two minutes.
-      - name: check state access
-        timeout-minutes: 2
-        run: >-
-          az storage blob list
-          --account-name "${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          --container-name "${{ vars.TFSTATE_CONTAINER }}"
-          --auth-mode login
-          --num-results 5
-          --query "[].name"
-          --output tsv
-
-      # Make sure the subscription is registered for every Azure service the
-      # platform uses. Terraform's own registration did not take effect for
-      # Microsoft.Insights on this subscription, so the pipeline does it
-      # explicitly. It is idempotent and quick when already registered.
-      # Add a namespace here with the first resource that needs it.
-      - name: register resource providers
-        timeout-minutes: 10
-        run: |
-          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Web; do
-            state="$(az provider show --namespace "$ns" --query registrationState --output tsv)"
-            if [ "$state" != "Registered" ]; then
-              echo "Registering $ns (was $state)"
-              az provider register --namespace "$ns" --wait
-            fi
-            echo "$ns: $(az provider show --namespace "$ns" --query registrationState --output tsv)"
-          done
-
-      - name: terraform init
-        timeout-minutes: 4
-        env:
-          # Re-run with "Enable debug logging" to see Terraform's own logs.
-          TF_LOG: ${{ runner.debug == '1' && 'DEBUG' || '' }}
-        run: >-
-          terraform init
-          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
-          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
-          -backend-config="key=${{ env.STATE_KEY }}"
+          state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          state-container: ${{ vars.TFSTATE_CONTAINER }}
+          state-key: ${{ env.STATE_KEY }}
+          register-providers: ${{ env.PROVIDER_NAMESPACES }}
 
       # Applying a saved plan fails if the state changed since the plan, so
       # nothing unreviewed can slip in.
@@ -284,29 +205,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: hashicorp/setup-terraform@v4
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
-
       # No GitHub environment here, so the OIDC subject is the main branch,
       # which matches the "main-branch" federated credential from bootstrap.
-      - name: azure login (OIDC)
-        uses: azure/login@v2
+      # Init with the real backend only to read outputs from state, so no
+      # access check or provider registration.
+      - name: terraform azure init
+        uses: ./.github/actions/terraform-azure-init
         with:
+          terraform-version: ${{ env.TF_VERSION }}
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      # Init with the real backend only to read outputs from state.
-      - name: terraform init
-        timeout-minutes: 4
-        run: >-
-          terraform init
-          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
-          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
-          -backend-config="key=${{ env.STATE_KEY }}"
+          state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          state-container: ${{ vars.TFSTATE_CONTAINER }}
+          state-key: ${{ env.STATE_KEY }}
+          check-state-access: "false"
 
       # Read the app name from state, then its deployment token from Azure.
       # The token is masked before anything else can print it, and lives only
@@ -341,3 +255,15 @@ jobs:
       - name: site summary
         if: steps.app.outputs.found == 'true'
         run: echo "Site deployed to ${{ steps.app.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"
+
+      # Check the live site, not just that the upload finished: home page 200,
+      # every header in app/staticwebapp.config.json with its exact value, the
+      # custom 404 page and the HTTP to HTTPS redirect. Retries for about two
+      # minutes while the new content reaches every edge, then fails the job
+      # with a result table on the run page. See scripts/README.md.
+      - name: smoke test
+        if: steps.app.outputs.found == 'true'
+        timeout-minutes: 5
+        env:
+          SITE_URL: ${{ steps.app.outputs.url }}
+        run: scripts/smoke-test.sh "$SITE_URL" app/staticwebapp.config.json

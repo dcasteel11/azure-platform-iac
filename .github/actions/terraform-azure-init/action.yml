@@ -1,0 +1,138 @@
+# -----------------------------------------------------------------------------
+# terraform-azure-init: the shared start of every job that talks to Azure.
+#
+# deploy.yml (plan, apply, deploy site) and drift.yml (drift check, live site
+# check) all need the same steps before they can do their real work:
+#
+#   1. install Terraform (the same version everywhere)
+#   2. log the Azure CLI in with OIDC (no client secret)
+#   3. optionally prove the state container is reachable
+#   4. optionally register the Azure resource providers the platform uses
+#   5. terraform init against the remote state
+#
+# Keeping them here means a change (a new provider namespace, a new action
+# version, a different init flag) is made once and cannot drift apart between
+# jobs. See docs/decisions/0019-shared-init-composite-action.md.
+#
+# Composite actions cannot read secrets or vars themselves, so the caller
+# passes every value in through "with:". Terraform's ARM_* variables still come
+# from the calling workflow's env, which composite steps inherit.
+#
+# The caller must run actions/checkout first: a local action is read from the
+# checked out repository.
+# -----------------------------------------------------------------------------
+name: terraform azure init
+description: Install Terraform, log in to Azure with OIDC and run terraform init against the remote state.
+
+inputs:
+  terraform-version:
+    description: Terraform CLI version to install.
+    required: true
+  client-id:
+    description: Client ID of the OIDC app registration (AZURE_CLIENT_ID secret).
+    required: true
+  tenant-id:
+    description: Entra ID tenant ID (AZURE_TENANT_ID secret).
+    required: true
+  subscription-id:
+    description: Azure subscription ID (AZURE_SUBSCRIPTION_ID secret).
+    required: true
+  state-resource-group:
+    description: Resource group of the state storage account (TFSTATE_RESOURCE_GROUP variable).
+    required: true
+  state-storage-account:
+    description: State storage account name (TFSTATE_STORAGE_ACCOUNT variable).
+    required: true
+  state-container:
+    description: Blob container that holds the state (TFSTATE_CONTAINER variable).
+    required: true
+  state-key:
+    description: State blob name, one per environment, for example platform.dev.tfstate.
+    required: true
+  check-state-access:
+    description: List the state container before init, so a missing role or a wrong name fails fast with a readable error.
+    required: false
+    default: "true"
+  register-providers:
+    description: >-
+      Space separated resource provider namespaces to register before init.
+      Empty skips the step (read-only jobs leave it empty, because registering
+      is a write).
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # terraform_wrapper: false so "terraform output" and exit codes are the
+    # real ones, not the wrapper's.
+    - uses: hashicorp/setup-terraform@v4
+      with:
+        terraform_version: ${{ inputs.terraform-version }}
+        terraform_wrapper: false
+
+    # Log the Azure CLI in with the same OIDC token Terraform uses. If the
+    # federated credential does not match, this fails fast with a clear AADSTS
+    # error instead of Terraform waiting silently at "Initializing the backend".
+    - name: azure login (OIDC)
+      uses: azure/login@v2
+      with:
+        client-id: ${{ inputs.client-id }}
+        tenant-id: ${{ inputs.tenant-id }}
+        subscription-id: ${{ inputs.subscription-id }}
+
+    # A wrong account name, a missing "Storage Blob Data" role or a storage
+    # firewall shows up here as a readable error. timeout-minutes is not
+    # allowed on composite steps, so "timeout" bounds it to two minutes.
+    - name: check state access
+      if: inputs.check-state-access == 'true'
+      shell: bash
+      env:
+        SA: ${{ inputs.state-storage-account }}
+        CONTAINER: ${{ inputs.state-container }}
+      run: >-
+        timeout 120
+        az storage blob list
+        --account-name "$SA"
+        --container-name "$CONTAINER"
+        --auth-mode login
+        --num-results 5
+        --query "[].name"
+        --output tsv
+
+    # Terraform's own registration did not take effect for Microsoft.Insights
+    # on this subscription, so the pipeline registers explicitly. Idempotent,
+    # and quick when everything is already registered.
+    - name: register resource providers
+      if: inputs.register-providers != ''
+      shell: bash
+      env:
+        NAMESPACES: ${{ inputs.register-providers }}
+      run: |
+        for ns in $NAMESPACES; do
+          state="$(az provider show --namespace "$ns" --query registrationState --output tsv)"
+          if [ "$state" != "Registered" ]; then
+            echo "Registering $ns (was $state)"
+            timeout 600 az provider register --namespace "$ns" --wait
+          fi
+          echo "$ns: $(az provider show --namespace "$ns" --query registrationState --output tsv)"
+        done
+
+    # Real backend. Values come in as env vars, not ${{ }} inside the script,
+    # so nothing in them can be read as shell code.
+    - name: terraform init
+      shell: bash
+      env:
+        RG: ${{ inputs.state-resource-group }}
+        SA: ${{ inputs.state-storage-account }}
+        CONTAINER: ${{ inputs.state-container }}
+        KEY: ${{ inputs.state-key }}
+        # Re-run with "Enable debug logging" to see Terraform's own logs.
+        TF_LOG: ${{ runner.debug == '1' && 'DEBUG' || '' }}
+      run: >-
+        timeout 240
+        terraform init
+        -backend-config="resource_group_name=$RG"
+        -backend-config="storage_account_name=$SA"
+        -backend-config="container_name=$CONTAINER"
+        -backend-config="key=$KEY"

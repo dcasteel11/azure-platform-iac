@@ -211,6 +211,7 @@ Each significant choice has its own record in [decisions/](decisions/README.md):
 - [0016](decisions/0016-defender-free-tier-as-code.md) Defender for Cloud plans pinned to Free in code
 - [0017](decisions/0017-post-deploy-smoke-test.md) Smoke test the live site after every deploy
 - [0018](decisions/0018-daily-live-site-check.md) Run the site smoke test every day, with one self-closing issue
+- [0019](decisions/0019-shared-init-composite-action.md) Share the Azure login and init steps in a local composite action
 
 ## Lessons learned while building
 

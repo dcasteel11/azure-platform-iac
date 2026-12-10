@@ -29,13 +29,15 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Defender for Cloud plans pinned to Free (extension) | Done |
 | Post-deploy smoke test of the site (extension) | Done |
 | Daily live site check with a self-closing issue (extension) | Done |
+| Shared login and init steps for all pipeline jobs (extension) | Done |
 
 ## Repository layout
 
 ```text
 .
 ├── .github/
-│   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov, doc links on every push and PR
+│   ├── actions/terraform-azure-init/ # shared install, OIDC login and init for every Azure job
+│   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov, doc links, actionlint on every push and PR
 │   ├── workflows/deploy.yml # plan on PR, approved apply on main, site upload (OIDC, no secrets)
 │   ├── workflows/drift.yml  # daily: read-only plan of dev and a live site check, each with its own issue
 │   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
@@ -143,10 +145,11 @@ To deploy to your own Azure subscription, follow [docs/getting-started.md](docs/
 | Checkov | Security misconfigurations | No (soft fail while building out) |
 | lychee (offline) | Broken relative links and `#anchors` in Markdown | Yes |
 | shellcheck and smoke test tests | Shell mistakes in `scripts/`; a smoke test that would not notice a broken site | Yes |
+| actionlint | Workflow syntax and expressions, shell in `run:` blocks, inputs passed to the shared init action | Yes |
 
 ## Deploy pipeline
 
-`deploy.yml` runs `terraform plan` on every pull request and shows it on the run page. On `main` it plans again, saves the plan, and waits for approval in the `production` environment before applying that exact plan. Login uses OIDC, so no client secret exists. Until the bootstrap values are added as secrets and variables, plan and apply skip with a notice. See [ADR 0005](docs/decisions/0005-deploy-pipeline.md).
+`deploy.yml` runs `terraform plan` on every pull request and shows it on the run page. On `main` it plans again, saves the plan, and waits for approval in the `production` environment before applying that exact plan. Login uses OIDC, so no client secret exists. Until the bootstrap values are added as secrets and variables, plan and apply skip with a notice. Every job that talks to Azure starts with the same [terraform-azure-init](.github/actions/terraform-azure-init/README.md) composite action (install, OIDC login, init), so the setup is written once. See [ADR 0005](docs/decisions/0005-deploy-pipeline.md) and [ADR 0019](docs/decisions/0019-shared-init-composite-action.md).
 
 ## Cost guardrail
 

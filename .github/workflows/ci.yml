@@ -136,3 +136,21 @@ jobs:
       # Run it locally with: scripts/tests/test-smoke-test.sh
       - name: smoke test tests
         run: scripts/tests/test-smoke-test.sh
+
+  workflows:
+    name: workflow lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # actionlint checks every workflow: expression syntax, job and step
+      # references, and the shell in each run: block (through shellcheck,
+      # preinstalled on the runner). It also reads the local composite action
+      # and fails if a workflow passes an input it does not define or leaves
+      # out a required one. Pinned to a release so the rules only change when
+      # we bump it.
+      # Run it locally with: actionlint
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color

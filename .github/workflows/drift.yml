@@ -56,8 +56,10 @@ concurrency:
   group: drift
   cancel-in-progress: false
 
-# Keep these in step with deploy.yml. If an input differs (for example the Key
-# Vault role assignments), the plan would report changes that are not drift.
+# Keep these in step with deploy.yml. The install, login and init steps are
+# shared through .github/actions/terraform-azure-init, but these values are
+# not. If an input differs (for example the Key Vault role assignments), the
+# plan would report changes that are not drift.
 env:
   TF_VERSION: "1.9.8"
   TF_IN_AUTOMATION: "true"
@@ -103,28 +105,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: hashicorp/setup-terraform@v4
+      # Same install, OIDC login and init as deploy.yml, from the shared
+      # action. The state access check stays on (a missing role fails with a
+      # readable error). No provider registration: this job only reads.
+      - name: terraform azure init
+        uses: ./.github/actions/terraform-azure-init
         with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
-
-      # Fails fast with a readable AADSTS error if the federated credential
-      # for the main branch is missing or wrong.
-      - name: azure login (OIDC)
-        uses: azure/login@v2
-        with:
+          terraform-version: ${{ env.TF_VERSION }}
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: terraform init
-        timeout-minutes: 4
-        run: >-
-          terraform init
-          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
-          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
-          -backend-config="key=${{ env.STATE_KEY }}"
+          state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          state-container: ${{ vars.TFSTATE_CONTAINER }}
+          state-key: ${{ env.STATE_KEY }}
 
       # Plan takes the state lock for a moment. If an apply holds it, wait up
       # to 10 minutes instead of failing.
@@ -235,28 +229,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: hashicorp/setup-terraform@v4
+      # Real backend, only to read the site URL from state. Nothing is planned
+      # or changed, so this job never waits for the state lock.
+      - name: terraform azure init
+        uses: ./.github/actions/terraform-azure-init
         with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
-
-      - name: azure login (OIDC)
-        uses: azure/login@v2
-        with:
+          terraform-version: ${{ env.TF_VERSION }}
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      # Real backend, only to read the site URL from state. Nothing is planned
-      # or changed, so this job never waits for the state lock.
-      - name: terraform init
-        timeout-minutes: 4
-        run: >-
-          terraform init
-          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
-          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
-          -backend-config="key=${{ env.STATE_KEY }}"
+          state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          state-container: ${{ vars.TFSTATE_CONTAINER }}
+          state-key: ${{ env.STATE_KEY }}
+          check-state-access: "false"
 
       - name: read site URL
         id: app

@@ -87,7 +87,7 @@ variable "log_analytics_retention_days" {
 }
 
 variable "log_analytics_daily_quota_gb" {
-  description = "Daily ingestion cap for the workspace, in GB. 0.15 keeps a month inside the free 5 GB. -1 removes the cap."
+  description = "Daily ingestion cap for the workspace, in GB. The free 5 GB a month is shared by every workspace in the billing account, so the caps of all environments together should stay at or below 0.15 (see environments/*.tfvars). -1 removes the cap."
   type        = number
   default     = 0.15
 }
@@ -218,4 +218,16 @@ variable "static_web_app_sku" {
   description = "Static Web App plan: Free ($0) or Standard (paid). Keep Free for this lab."
   type        = string
   default     = "Free"
+}
+
+variable "alerts_enabled" {
+  description = "Create the security and service health alerts (an action group and activity log alerts on the subscription). They cover the whole subscription, so only one environment should own them (dev in this lab)."
+  type        = bool
+  default     = true
+}
+
+variable "defender_free_tier_enabled" {
+  description = "Manage the Microsoft Defender for Cloud plans in code, each pinned to the Free tier, so a paid plan switched on by hand shows up as drift and is reverted by the next apply. The plans cover the whole subscription, so only one environment should own them (dev in this lab)."
+  type        = bool
+  default     = true
 }

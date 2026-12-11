@@ -24,20 +24,33 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Azure Policy (locations, tags, no public NIC IPs) | Done |
 | Sample workload (Static Web App, Free plan) | Done |
 | Drift detection (daily plan, issue on drift) | Done |
+| Documentation (architecture, runbook, getting started, ADRs) | Done |
+| Security and Service Health alerts (extension) | Done |
+| Defender for Cloud plans pinned to Free (extension) | Done |
+| Post-deploy smoke test of the site (extension) | Done |
+| Daily live site check with a self-closing issue (extension) | Done |
+| Shared login and init steps for all pipeline jobs (extension) | Done |
+| Promote dev to prod in the deploy pipeline (extension) | Done |
 
 ## Repository layout
 
 ```text
 .
 ├── .github/
-│   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov on every push and PR
-│   ├── workflows/deploy.yml # plan on PR, approved apply on main, site upload (OIDC, no secrets)
-│   ├── workflows/drift.yml  # daily read-only plan of dev, opens or closes a "drift" issue
+│   ├── actions/terraform-azure-init/ # shared install, OIDC login and init for every Azure job
+│   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov, doc links, actionlint on every push and PR
+│   ├── workflows/deploy.yml # plan dev and prod on PR; on main promote dev, then prod (OIDC, no secrets)
+│   ├── workflows/terraform-environment.yml # reusable: plan, approved apply, site upload for one environment
+│   ├── workflows/drift.yml  # daily: read-only plan of dev and a live site check, each with its own issue
 │   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
 ├── bootstrap/             # one-time script: state storage and GitHub OIDC identity
 ├── app/                   # sample site uploaded to the Static Web App by the pipeline
+├── scripts/               # smoke-test.sh (checks the live site after deploy and daily) and its tests
 ├── environments/          # dev.tfvars and prod.tfvars, one state key each
 ├── docs/                  # architecture, runbook, getting started, ADRs
+│   ├── getting-started.md # free account to first deploy
+│   ├── architecture.md    # Mermaid diagrams of resources, identity, pipelines
+│   ├── runbook.md         # deploy, rollback, alerts, destroy
 │   └── decisions/         # Architecture Decision Records
 ├── modules/
 │   ├── naming/            # naming convention, required tags, unit tests
@@ -47,6 +60,8 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 │   ├── key-vault/         # Key Vault with RBAC, firewall, audit log, optional private endpoint, unit tests
 │   ├── policy/            # built-in Azure Policy assignments on the subscription, unit tests
 │   ├── static-web-app/    # Static Web App (Free) for the sample workload, unit tests
+│   ├── alerts/            # action group, security and Service Health activity log alerts, unit tests
+│   ├── defender/          # Defender for Cloud plans pinned to the Free tier, unit tests
 │   └── budget/            # subscription budget with email alerts, unit tests
 ├── backend.tf             # remote state in Azure Blob Storage (partial config)
 ├── main.tf                # root module that composes the platform
@@ -100,9 +115,26 @@ terraform -chdir=modules/policy test
 # unit tests for the static-web-app module (mock provider)
 terraform -chdir=modules/static-web-app init -backend=false
 terraform -chdir=modules/static-web-app test
+
+# unit tests for the alerts module (mock provider)
+terraform -chdir=modules/alerts init -backend=false
+terraform -chdir=modules/alerts test
+
+# unit tests for the defender module (mock provider)
+terraform -chdir=modules/defender init -backend=false
+terraform -chdir=modules/defender test
 ```
 
-To deploy to Azure, first run the one-time [bootstrap](bootstrap/README.md) to create remote state storage and the GitHub OIDC identity. A full walkthrough follows in `docs/getting-started.md` (roadmap step 13).
+To deploy to your own Azure subscription, follow [docs/getting-started.md](docs/getting-started.md): free account, one-time [bootstrap](bootstrap/README.md), GitHub secrets, approval gate, first deploy.
+
+## Documentation
+
+| Doc | Use it to |
+|-----|-----------|
+| [Getting started](docs/getting-started.md) | Deploy the platform into your own subscription |
+| [Architecture](docs/architecture.md) | See what is deployed and how it connects (Mermaid diagrams) |
+| [Runbook](docs/runbook.md) | Deploy, roll back, respond to alerts, destroy |
+| [Decisions](docs/decisions/README.md) | Read why each choice was made (ADRs) |
 
 ## CI checks
 
@@ -113,10 +145,13 @@ To deploy to Azure, first run the one-time [bootstrap](bootstrap/README.md) to c
 | `terraform test` | Module behaviour (names, tags, budget alerts, validation rules) | Yes |
 | TFLint | Unused code, deprecated syntax, invalid Azure SKUs | Yes |
 | Checkov | Security misconfigurations | No (soft fail while building out) |
+| lychee (offline) | Broken relative links and `#anchors` in Markdown | Yes |
+| shellcheck and smoke test tests | Shell mistakes in `scripts/`; a smoke test that would not notice a broken site | Yes |
+| actionlint | Workflow syntax and expressions, shell in `run:` blocks, inputs passed to the shared init action | Yes |
 
 ## Deploy pipeline
 
-`deploy.yml` runs `terraform plan` on every pull request and shows it on the run page. On `main` it plans again, saves the plan, and waits for approval in the `production` environment before applying that exact plan. Login uses OIDC, so no client secret exists. Until the bootstrap values are added as secrets and variables, plan and apply skip with a notice. See [ADR 0005](docs/decisions/0005-deploy-pipeline.md).
+`deploy.yml` runs `terraform plan` for dev and prod on every pull request and shows both on the run page. On `main` it promotes the change: dev is planned, approved in the `production` environment, applied from that exact saved plan, and its site is uploaded and smoke tested; only if all of that passed does prod go through the same steps with its own approval. Both environments use one reusable workflow, [terraform-environment.yml](.github/workflows/terraform-environment.yml), so they cannot drift apart. Login uses OIDC, so no client secret exists. Until the bootstrap values are added as secrets and variables, plan and apply skip with a notice. Every job that talks to Azure starts with the same [terraform-azure-init](.github/actions/terraform-azure-init/README.md) composite action (install, OIDC login, init), so the setup is written once. See [ADR 0005](docs/decisions/0005-deploy-pipeline.md), [ADR 0019](docs/decisions/0019-shared-init-composite-action.md) and [ADR 0020](docs/decisions/0020-promote-dev-to-prod.md).
 
 ## Cost guardrail
 
@@ -124,11 +159,11 @@ Before anything billable is deployed, [modules/budget](modules/budget/) puts a m
 
 ## Environments
 
-Dev and prod run the same Terraform code. Only the values in [environments/](environments/) and the state key differ, so a dev change can never touch prod state. Each environment gets a `core` resource group for shared platform services and an `app` resource group for the workload, for example `rg-plat-core-dev-eus-001`. The pipeline deploys dev; prod is planned locally for now. See [ADR 0007](docs/decisions/0007-environments-with-tfvars.md).
+Dev and prod run the same Terraform code. Only the values in [environments/](environments/) and the state key differ, so a dev change can never touch prod state. Each environment gets a `core` resource group for shared platform services and an `app` resource group for the workload, for example `rg-plat-core-dev-eus-001`. The pipeline deploys dev first and promotes the same commit to prod only after dev passed (see [ADR 0020](docs/decisions/0020-promote-dev-to-prod.md)). See [ADR 0007](docs/decisions/0007-environments-with-tfvars.md).
 
 ## Logging
 
-Each environment has a Log Analytics workspace in its `core` resource group, for example `log-plat-dev-eus-001`, built by [modules/log-analytics](modules/log-analytics/). It keeps 30 days of data and has a 0.15 GB daily ingestion cap, which keeps a month inside the free 5 GB. The subscription activity log (every create, change and delete) is sent to the dev workspace, and the workspace logs who queried it. Later steps send their diagnostics to the same place. See [ADR 0008](docs/decisions/0008-log-analytics-free-tier.md).
+Each environment has a Log Analytics workspace in its `core` resource group, for example `log-plat-dev-eus-001`, built by [modules/log-analytics](modules/log-analytics/). It keeps 30 days of data and has a daily ingestion cap (dev 0.10 GB, prod 0.05 GB). The free 5 GB a month is shared by the billing account, so the two caps together keep a month inside it. The subscription activity log (every create, change and delete) is sent to the dev workspace, and the workspace logs who queried it. Later steps send their diagnostics to the same place. See [ADR 0008](docs/decisions/0008-log-analytics-free-tier.md).
 
 ## Networking
 
@@ -146,9 +181,21 @@ Each environment has a Key Vault in its `core` group, built by [modules/key-vaul
 
 A static site in [app/](app/) runs on an Azure Static Web App on the Free plan ($0), created by [modules/static-web-app](modules/static-web-app/) in each environment's `app` resource group. Terraform creates the app; after an approved apply (or when there was nothing to apply), the pipeline's `site` job reads the deployment token from Azure through OIDC and uploads the site. Security headers are set in `app/staticwebapp.config.json`. `terraform output static_web_app_url` prints the URL. See [ADR 0012](docs/decisions/0012-static-web-app-workload.md).
 
+After every upload, [scripts/smoke-test.sh](scripts/README.md) checks the live site: the home page answers 200, every header in the config is there with its exact value, a missing page gets the custom 404, and HTTP redirects to HTTPS. If a check still fails after about two minutes of retries, the `deploy site` job fails with a result table on the run page. See [ADR 0017](docs/decisions/0017-post-deploy-smoke-test.md).
+
+The same smoke test also runs every day in the `live site check` job of [drift.yml](.github/workflows/drift.yml), so a site that breaks between deploys (a header changed in the portal, the app deleted, a platform change) is found within a day. A failure opens one issue labelled `site` (or comments on the open one) with the result table, and the next passing check closes it. See [ADR 0018](docs/decisions/0018-daily-live-site-check.md).
+
 ## Drift detection
 
 Drift is when Azure no longer matches the code, usually because someone changed a resource in the portal. [drift.yml](.github/workflows/drift.yml) runs `terraform plan -detailed-exitcode` for dev every day at 07:23 UTC (or on demand from the Actions tab) with the same login, state and inputs as the deploy pipeline. It never applies. Exit code 2 means drift: the job opens an issue labelled `drift` that lists what changed outside Terraform and what the next apply would do, or comments on the issue already open. The first clean run closes it. The issue shows resource addresses only, because the repo is public; the full plan stays in the run log, where GitHub masks the secrets. See [ADR 0013](docs/decisions/0013-scheduled-drift-detection.md).
+
+## Security alerts
+
+[modules/alerts](modules/alerts/) emails subscription Owners within minutes when a role is granted or removed, a policy assignment is deleted or exempted, a Key Vault is deleted, or an NSG rule changes, and when Azure Service Health reports an outage, a security advisory or an action you must take. The rules are activity log alerts on the whole subscription, so they also catch changes made in the portal and on resources Terraform does not manage, which the daily drift check cannot see. dev owns them, like the budget. Activity log alerts are free, and so are the first 1,000 emails a month. See [ADR 0015](docs/decisions/0015-activity-log-security-alerts.md).
+
+## Defender for Cloud
+
+Defender for Cloud's free tier gives a secure score and security recommendations at no cost; its paid plans are billed per resource and can be switched on by anyone with Contributor. [modules/defender](modules/defender/) writes every plan into code on the Free tier, so a paid plan turned on in the portal shows up in the daily drift issue, sends a `defender-plan-write` alert email, and is set back to Free by the next approved apply. Choosing a paid plan on purpose takes two changes in one pull request: the plan's tier and `allow_paid_plans = true`. dev owns the plans. See [ADR 0016](docs/decisions/0016-defender-free-tier-as-code.md).
 
 ## Naming and tags
 

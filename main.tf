@@ -210,3 +210,37 @@ module "static_web_app" {
 
   depends_on = [module.policy]
 }
+
+# Step 14 (first extension after the roadmap): security and service health
+# alerts. Emails subscription Owners within minutes when a role is granted or
+# removed, a policy assignment is deleted or exempted, a Key Vault is deleted,
+# an NSG rule changes, or Azure reports an outage or security advisory. The
+# alerts watch the whole subscription, so, like the budget and policy, only
+# one environment owns them (dev, see tfvars). Extra recipients reuse the
+# budget's optional addresses (the BUDGET_ALERT_EMAILS secret).
+# Activity log alerts are free, and the first 1,000 emails a month are free.
+# See modules/alerts/README.md and ADR 0015.
+module "alerts" {
+  source = "./modules/alerts"
+  count  = var.alerts_enabled ? 1 : 0
+
+  resource_group_name = module.resource_groups.names["core"]
+  subscription_id     = data.azurerm_subscription.current.id
+  action_group_name   = module.naming.names.action_group
+  name_suffix         = join("-", [var.workload, var.environment, module.naming.location_short, var.instance])
+  contact_emails      = var.budget_contact_emails
+  tags                = module.naming.tags
+}
+
+# Step 15 (extension): Microsoft Defender for Cloud, free tier.
+# Every Defender plan is written in code with tier "Free". The free tier
+# (Foundational CSPM) gives a secure score and security recommendations at no
+# cost. A paid plan switched on in the portal is billed per resource, so here
+# it becomes drift: the daily drift check reports it, the next approved apply
+# sets it back to Free, and the step 14 alerts email Owners when any plan
+# changes. Plans are set per subscription, so only dev owns them (see tfvars).
+# See modules/defender/README.md and ADR 0016.
+module "defender" {
+  source = "./modules/defender"
+  count  = var.defender_free_tier_enabled ? 1 : 0
+}

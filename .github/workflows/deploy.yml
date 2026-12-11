@@ -1,5 +1,5 @@
 # -----------------------------------------------------------------------------
-# Deploy: terraform plan on pull requests, apply on main.
+# Deploy: terraform plan on pull requests, apply on main, dev first, then prod.
 #
 # Login uses OIDC (federated credentials created by bootstrap/bootstrap.sh), so
 # no client secret is stored anywhere. The workflow needs three secrets and
@@ -12,12 +12,18 @@
 # Until those are set (for example on a fork), every job skips with a notice and
 # the run stays green.
 #
-# Flow:
-#   pull request  -> plan, summary on the run page
-#   push to main  -> plan, then apply that exact plan after approval in the
-#                    "production" GitHub environment, then upload the site in
-#                    app/ to the Static Web App (also when there was nothing
-#                    to apply, so content-only changes go out)
+# The plan, apply and site steps for one environment live in the reusable
+# workflow terraform-environment.yml. This file calls it twice:
+#
+#   dev   plan -> (main) approve -> apply -> upload site -> smoke test
+#                                                               |
+#   prod                     only if every dev job succeeded <--+
+#         plan -> (main) approve -> apply -> upload site -> smoke test
+#
+# On pull requests both environments are planned (dev, then prod) and nothing
+# is applied. On main the same commit is promoted: prod is only planned after
+# dev was applied and its live site passed the smoke test, so a change that
+# breaks dev never reaches prod. See docs/decisions/0020-promote-dev-to-prod.md.
 # -----------------------------------------------------------------------------
 name: deploy
 
@@ -27,7 +33,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# id-token: write lets the job ask GitHub for an OIDC token to log in to Azure.
+# id-token: write lets the jobs ask GitHub for an OIDC token to log in to
+# Azure. A called workflow can never have more permissions than its caller,
+# so this is what terraform-environment.yml gets as well.
 permissions:
   contents: read
   id-token: write
@@ -38,28 +46,13 @@ concurrency:
   group: deploy-${{ github.ref }}
   cancel-in-progress: false
 
+# Only the check job below reads these. The values the plan, apply and site
+# jobs use are in terraform-environment.yml, because a reusable workflow does
+# not inherit the caller's env.
 env:
-  TF_VERSION: "1.9.8"
-  TF_IN_AUTOMATION: "true"
-  TF_INPUT: "false"
-  # The pipeline deploys the dev environment. Its values come from the tfvars
-  # file and it has its own state key, so prod can never share dev's state.
-  TFVARS_FILE: "environments/dev.tfvars"
-  STATE_KEY: "platform.dev.tfstate"
-  # azurerm reads these to log in with the OIDC token instead of a secret.
-  ARM_USE_OIDC: "true"
   ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
   ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
   ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-  # Optional extra budget alert recipients as a JSON list, for example
-  # ["me@example.com"]. A secret, so the addresses are masked in logs.
-  # Subscription Owners get the alerts even when this is not set.
-  TF_VAR_budget_contact_emails: ${{ secrets.BUDGET_ALERT_EMAILS || '[]' }}
-  # Optional Key Vault role assignments as a JSON object, for example
-  # {"owner":{"principal_id":"<your object id>","role_definition_name":"Key Vault Secrets Officer","principal_type":"User"}}
-  # A repository variable, so object IDs stay out of the code. Only Key Vault
-  # roles work: the pipeline's role-granting permission is limited to them.
-  TF_VAR_key_vault_role_assignments: ${{ vars.KEY_VAULT_ROLE_ASSIGNMENTS || '{}' }}
 
 jobs:
   # Secrets cannot be used directly in a job "if", so this job checks them once
@@ -81,263 +74,29 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Azure secrets or state variables are not set, so plan and apply are skipped. Run bootstrap/bootstrap.sh and add the values it prints."
+            echo "::notice::Azure secrets or state variables are not set, so dev and prod plan and apply are skipped. Run bootstrap/bootstrap.sh and add the values it prints."
           fi
 
-  plan:
-    name: terraform plan
+  # Pushes to main (and manual runs on main) deploy; everything else plans.
+  dev:
+    name: dev
     needs: check
     if: needs.check.outputs.configured == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
+    uses: ./.github/workflows/terraform-environment.yml
+    with:
+      environment: dev
+      deploy: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    secrets: inherit
 
-      - uses: hashicorp/setup-terraform@v4
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
-
-      # Log the Azure CLI in with the same OIDC token Terraform uses. If the
-      # federated credential does not match, this fails fast with a clear
-      # AADSTS error instead of Terraform waiting silently.
-      - name: azure login (OIDC)
-        uses: azure/login@v2
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      # Check the state container is reachable before terraform init. A wrong
-      # account name, a missing "Storage Blob Data" role or a storage firewall
-      # shows up here as a readable error within two minutes.
-      - name: check state access
-        timeout-minutes: 2
-        run: >-
-          az storage blob list
-          --account-name "${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          --container-name "${{ vars.TFSTATE_CONTAINER }}"
-          --auth-mode login
-          --num-results 5
-          --query "[].name"
-          --output tsv
-
-      # Make sure the subscription is registered for every Azure service the
-      # platform uses. Terraform's own registration did not take effect for
-      # Microsoft.Insights on this subscription, so the pipeline does it
-      # explicitly. It is idempotent and quick when already registered.
-      # Add a namespace here with the first resource that needs it.
-      - name: register resource providers
-        timeout-minutes: 10
-        run: |
-          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Web; do
-            state="$(az provider show --namespace "$ns" --query registrationState --output tsv)"
-            if [ "$state" != "Registered" ]; then
-              echo "Registering $ns (was $state)"
-              az provider register --namespace "$ns" --wait
-            fi
-            echo "$ns: $(az provider show --namespace "$ns" --query registrationState --output tsv)"
-          done
-
-      - name: terraform init
-        timeout-minutes: 4
-        env:
-          # Re-run with "Enable debug logging" to see Terraform's own logs.
-          TF_LOG: ${{ runner.debug == '1' && 'DEBUG' || '' }}
-        run: >-
-          terraform init
-          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
-          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
-          -backend-config="key=${{ env.STATE_KEY }}"
-
-      # -detailed-exitcode: 0 = no changes, 1 = error, 2 = changes to apply.
-      - name: terraform plan
-        id: plan
-        run: |
-          set +e
-          terraform plan -var-file="$TFVARS_FILE" -lock-timeout=5m -detailed-exitcode -out=tfplan
-          code=$?
-          set -e
-          if [ "$code" -eq 1 ]; then exit 1; fi
-          echo "changes=$([ "$code" -eq 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-      # Show the plan on the run page so reviewers can read it.
-      - name: plan summary
-        run: |
-          {
-            echo "## Terraform plan"
-            echo
-            echo '```'
-            terraform show -no-color tfplan | tail -c 60000
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # Save the exact plan so apply runs what was reviewed, nothing newer.
-      - name: upload plan
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
-        with:
-          name: tfplan
-          path: tfplan
-          retention-days: 5
-    outputs:
-      changes: ${{ steps.plan.outputs.changes }}
-
-  apply:
-    name: terraform apply
-    needs: [check, plan]
-    if: >-
-      needs.check.outputs.configured == 'true'
-      && github.event_name != 'pull_request'
-      && github.ref == 'refs/heads/main'
-      && needs.plan.outputs.changes == 'true'
-    runs-on: ubuntu-latest
-    # The run pauses here until a required reviewer approves (set in
-    # Settings > Environments > production). The OIDC subject for this job is
-    # "environment:production", which matches a bootstrap federated credential.
-    environment: production
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: hashicorp/setup-terraform@v4
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: tfplan
-
-      # Log the Azure CLI in with the same OIDC token Terraform uses. If the
-      # federated credential does not match, this fails fast with a clear
-      # AADSTS error instead of Terraform waiting silently.
-      - name: azure login (OIDC)
-        uses: azure/login@v2
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      # Check the state container is reachable before terraform init. A wrong
-      # account name, a missing "Storage Blob Data" role or a storage firewall
-      # shows up here as a readable error within two minutes.
-      - name: check state access
-        timeout-minutes: 2
-        run: >-
-          az storage blob list
-          --account-name "${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          --container-name "${{ vars.TFSTATE_CONTAINER }}"
-          --auth-mode login
-          --num-results 5
-          --query "[].name"
-          --output tsv
-
-      # Make sure the subscription is registered for every Azure service the
-      # platform uses. Terraform's own registration did not take effect for
-      # Microsoft.Insights on this subscription, so the pipeline does it
-      # explicitly. It is idempotent and quick when already registered.
-      # Add a namespace here with the first resource that needs it.
-      - name: register resource providers
-        timeout-minutes: 10
-        run: |
-          for ns in Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Web; do
-            state="$(az provider show --namespace "$ns" --query registrationState --output tsv)"
-            if [ "$state" != "Registered" ]; then
-              echo "Registering $ns (was $state)"
-              az provider register --namespace "$ns" --wait
-            fi
-            echo "$ns: $(az provider show --namespace "$ns" --query registrationState --output tsv)"
-          done
-
-      - name: terraform init
-        timeout-minutes: 4
-        env:
-          # Re-run with "Enable debug logging" to see Terraform's own logs.
-          TF_LOG: ${{ runner.debug == '1' && 'DEBUG' || '' }}
-        run: >-
-          terraform init
-          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
-          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
-          -backend-config="key=${{ env.STATE_KEY }}"
-
-      # Applying a saved plan fails if the state changed since the plan, so
-      # nothing unreviewed can slip in.
-      - name: terraform apply
-        run: terraform apply -lock-timeout=5m tfplan
-
-  # Uploads the site in app/ to the Static Web App created by Terraform.
-  # Runs after an approved apply, and also when apply was skipped because the
-  # plan had no changes, so a content-only change still goes out. It does not
-  # run if the plan or the apply failed or was rejected.
-  site:
-    name: deploy site
-    needs: [check, plan, apply]
-    if: >-
-      !cancelled()
-      && needs.check.outputs.configured == 'true'
-      && github.event_name != 'pull_request'
-      && github.ref == 'refs/heads/main'
-      && needs.plan.result == 'success'
-      && (needs.apply.result == 'success' || needs.apply.result == 'skipped')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: hashicorp/setup-terraform@v4
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
-
-      # No GitHub environment here, so the OIDC subject is the main branch,
-      # which matches the "main-branch" federated credential from bootstrap.
-      - name: azure login (OIDC)
-        uses: azure/login@v2
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      # Init with the real backend only to read outputs from state.
-      - name: terraform init
-        timeout-minutes: 4
-        run: >-
-          terraform init
-          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
-          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
-          -backend-config="key=${{ env.STATE_KEY }}"
-
-      # Read the app name from state, then its deployment token from Azure.
-      # The token is masked before anything else can print it, and lives only
-      # in this job's environment. It is never stored as a GitHub secret.
-      - name: get deployment token
-        id: app
-        run: |
-          name="$(terraform output -json static_web_app_name | jq -r '. // empty')"
-          rg="$(terraform output -json resource_group_names | jq -r '.app // empty')"
-          if [ -z "$name" ] || [ -z "$rg" ]; then
-            echo "::notice::static_web_app_enabled is false (or the app is not in state yet), so there is no site to deploy."
-            echo "found=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          token="$(az staticwebapp secrets list --name "$name" --resource-group "$rg" --query properties.apiKey --output tsv)"
-          echo "::add-mask::$token"
-          echo "SWA_TOKEN=$token" >> "$GITHUB_ENV"
-          echo "found=true" >> "$GITHUB_OUTPUT"
-          echo "url=$(terraform output -json static_web_app_url | jq -r '. // empty')" >> "$GITHUB_OUTPUT"
-
-      # Plain upload: no build step, so app/ is served exactly as committed.
-      - name: upload site
-        if: steps.app.outputs.found == 'true'
-        uses: Azure/static-web-apps-deploy@v1
-        with:
-          azure_static_web_apps_api_token: ${{ env.SWA_TOKEN }}
-          action: upload
-          app_location: app
-          skip_app_build: true
-          skip_api_build: true
-
-      - name: site summary
-        if: steps.app.outputs.found == 'true'
-        run: echo "Site deployed to ${{ steps.app.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"
+  # Promotion: prod starts only when every dev job succeeded or was skipped
+  # on purpose (for example apply when dev had no changes). A failed or
+  # rejected dev apply, or a failed dev smoke test, skips prod.
+  prod:
+    name: prod
+    needs: [check, dev]
+    if: needs.check.outputs.configured == 'true'
+    uses: ./.github/workflows/terraform-environment.yml
+    with:
+      environment: prod
+      deploy: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    secrets: inherit

@@ -5,7 +5,7 @@ One `.tfvars` file per environment. The Terraform code in the repo root is the s
 | File | Environment | State key | Deployed by |
 |------|-------------|-----------|-------------|
 | `dev.tfvars` | dev | `platform.dev.tfstate` | `deploy.yml` (plan on PR, approved apply on main) |
-| `prod.tfvars` | prod | `platform.prod.tfstate` | Locally for now; a pipeline stage comes later (see ROADMAP.md) |
+| `prod.tfvars` | prod | `platform.prod.tfstate` | `deploy.yml` after dev succeeded, with its own approval (see [ADR 0020](../docs/decisions/0020-promote-dev-to-prod.md)) |
 
 ## What each environment gets today
 
@@ -19,7 +19,7 @@ One `.tfvars` file per environment. The Terraform code in the repo root is the s
 | Subscription budget | Yes | No, dev owns it (one subscription) |
 | Subscription activity log to the workspace | Yes | No, dev owns it (one subscription) |
 
-Resource groups, budgets, VNets, subnets and NSGs are free. The workspaces stay inside the free Log Analytics allowance with a 30 day retention and a 0.15 GB daily cap.
+Resource groups, budgets, VNets, subnets and NSGs are free. The workspaces stay inside the free Log Analytics allowance with a 30 day retention and daily caps of 0.10 GB (dev) and 0.05 GB (prod). The free 5 GB a month is per billing account, not per workspace, so the caps are split rather than repeated.
 
 ## Usage
 
@@ -49,6 +49,7 @@ terraform plan -var-file=environments/prod.tfvars
 | `resource_group_purposes` | Resource groups to create, one per purpose |
 | `budget_enabled`, `budget_amount` | Subscription budget (only one environment should own it) |
 | `hub_network`, `spoke_networks` | Address ranges and subnets; must not overlap between environments. Spoke keys must also be in `resource_group_purposes` |
+| `log_analytics_daily_quota_gb` | Daily ingestion cap of this environment's workspace; all environments together should stay at or below 0.15 |
 | `activity_log_enabled` | Send the subscription activity log to this environment's workspace (only one environment should own it) |
 
 ## Design notes

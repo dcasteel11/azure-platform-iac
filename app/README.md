@@ -11,7 +11,7 @@ The content of the sample workload: a static site served by the Azure Static Web
 
 ## How it gets deployed
 
-The `site` job in [deploy.yml](../.github/workflows/deploy.yml) runs on every push to `main` after the Terraform jobs. It logs in to Azure with OIDC, reads the app's deployment token with `az staticwebapp secrets list`, masks it in the log, and uploads this folder with the `Azure/static-web-apps-deploy` action. There is no build step (`skip_app_build: true`), so what you see here is exactly what is served.
+The `deploy site` job in [terraform-environment.yml](../.github/workflows/terraform-environment.yml) runs on every push to `main` after the Terraform jobs, first for dev and then, once dev passed its smoke test, for prod (each environment has its own app). It logs in to Azure with OIDC, reads the app's deployment token with `az staticwebapp secrets list`, masks it in the log, and uploads this folder with the `Azure/static-web-apps-deploy` action. There is no build step (`skip_app_build: true`), so what you see here is exactly what is served.
 
 A content-only change (for example editing `index.html`) does not need a Terraform plan: the Terraform jobs report no changes and the site job still uploads the new files.
 

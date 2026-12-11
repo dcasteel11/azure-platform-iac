@@ -29,6 +29,10 @@ budget_enabled = false
 # prod still gets its own workspace for its own resources.
 activity_log_enabled = false
 
+# Shares the free 5 GB a month with dev's workspace (see dev.tfvars):
+# 0.10 + 0.05 = 0.15 GB a day for both together.
+log_analytics_daily_quota_gb = 0.05
+
 # Hub-and-spoke network (step 8). Same shape as dev, different ranges, so the
 # two environments could be peered later without overlapping.
 hub_network = {
@@ -59,6 +63,12 @@ key_vault_private_endpoint_enabled   = false
 # Azure Policy (step 10) is owned by dev (see dev.tfvars). The assignments are
 # subscription-wide, so they already protect prod's resource groups.
 policy_enabled = false
+
+# Owned by dev (see dev.tfvars). A second set would send every email twice.
+alerts_enabled = false
+
+# Defender for Cloud plans are per subscription and owned by dev.
+defender_free_tier_enabled = false
 
 # Sample workload (step 11). The region must be one dev's policy allows, which
 # is the case while both use eastus2. The Free plan allows 10 apps per

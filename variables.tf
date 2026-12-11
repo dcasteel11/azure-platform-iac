@@ -87,7 +87,7 @@ variable "log_analytics_retention_days" {
 }
 
 variable "log_analytics_daily_quota_gb" {
-  description = "Daily ingestion cap for the workspace, in GB. 0.15 keeps a month inside the free 5 GB. -1 removes the cap."
+  description = "Daily ingestion cap for the workspace, in GB. The free 5 GB a month is shared by every workspace in the billing account, so the caps of all environments together should stay at or below 0.15 (see environments/*.tfvars). -1 removes the cap."
   type        = number
   default     = 0.15
 }

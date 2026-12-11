@@ -57,11 +57,14 @@ Every procedure below ends in a plan. Read the summary line first, then each res
    terraform init -backend=false && terraform validate
    ```
 
-2. Push and open a pull request. Wait for `ci` and `deploy / terraform plan` to go green.
-3. Open the `deploy` run and read the **Terraform plan** in the run summary (see the table above).
-4. Merge. The `deploy` run on `main` plans again and stops at **terraform apply** with *Waiting for review*.
+2. Push and open a pull request. Wait for `ci`, `deploy / dev / terraform plan` and `deploy / prod / terraform plan` to go green.
+3. Open the `deploy` run and read **Terraform plan: dev** and **Terraform plan: prod** in the run summary (see the table above).
+4. Merge. The `deploy` run on `main` plans dev again and stops at **dev / terraform apply** with *Waiting for review*.
 5. Click **Review deployments**, tick `production`, **Approve and deploy**.
 6. Check it worked: the apply log ends with `Apply complete! Resources: N added, N changed, N destroyed.`, then the `deploy site` job prints the site URL and a smoke test table with every check `PASS` in its summary.
+7. prod starts by itself: **prod / terraform plan** runs, then **prod / terraform apply** waits for review. Read **Terraform plan: prod** in the summary, approve, and check the same signs of success for prod.
+
+If any dev job fails (or you reject the dev approval), prod is skipped and stays as it was. Fix dev first; the next run on `main` promotes again.
 
 If the plan on `main` has no changes, apply is skipped (shown grey) and only the site is uploaded. That is expected for docs or `app/` changes.
 
@@ -69,9 +72,9 @@ If the plan on `main` has no changes, apply is skipped (shown grey) and only the
 
 Actions > **deploy** > **Run workflow** > branch `main`. Use it after fixing something in Azure or GitHub settings (a role, a secret) that made the last run fail. A saved plan is only valid for the run that made it, so re-run the whole workflow, not just the failed apply job.
 
-### Prod (local)
+### Prod by hand (break glass)
 
-The pipeline deploys dev only, so prod is applied from Cloud Shell or a laptop with your own login:
+The pipeline promotes to prod after dev. Only when the pipeline itself is broken, apply prod from Cloud Shell or a laptop with your own login:
 
 ```bash
 terraform init -reconfigure -backend-config=backend.hcl -backend-config="key=platform.prod.tfstate"
@@ -191,7 +194,7 @@ The first apply of the defender module sends one such email per plan (11). That 
 | `AuthorizationPermissionMismatch` | `check state access` | The pipeline identity lacks Storage Blob Data Contributor on the state account, or it was granted minutes ago. Run the bootstrap again, wait 5 minutes, re-run |
 | `Error acquiring the state lock` | `terraform plan` or `apply` | Another run holds the lock. Wait for it. If no run is active (a run was killed), see [Clear a stuck lock](#clear-a-stuck-lock) |
 | `Saved plan is stale` | `terraform apply` | State changed after the plan was made (another apply, or a drift fix). Re-run the whole workflow and approve the new plan |
-| `MissingSubscriptionRegistration` | `terraform apply` | The subscription is not registered for a service. Add the namespace to `resource_providers_to_register` in [providers.tf](../providers.tf) and to `PROVIDER_NAMESPACES` in [deploy.yml](../.github/workflows/deploy.yml) (registered by the [shared init action](../.github/actions/terraform-azure-init/README.md)) |
+| `MissingSubscriptionRegistration` | `terraform apply` | The subscription is not registered for a service. Add the namespace to `resource_providers_to_register` in [providers.tf](../providers.tf) and to `PROVIDER_NAMESPACES` in [terraform-environment.yml](../.github/workflows/terraform-environment.yml) (registered by the [shared init action](../.github/actions/terraform-azure-init/README.md)) |
 | `RequestDisallowedByPolicy` | `terraform apply` | Azure Policy blocked the request: a region outside the allowed list, or a public IP on a NIC. Fix the code; do not remove the policy to get past it |
 | `deploy site` says there is no site to deploy | `deploy site` | `static_web_app_enabled` is false, or the first apply has not run yet |
 | `Smoke test failed after 8 rounds` | `deploy site` / `smoke test` | The live site does not match `app/staticwebapp.config.json`. The run summary table names the failing check. A header `FAIL` usually means a typo or a JSON mistake in the config; fix it and merge, the next deploy re-uploads. If every check fails with HTTP `000`, the site is unreachable: check the app in the portal and [Azure status](https://azure.status.microsoft/). See [scripts/README.md](../scripts/README.md) |

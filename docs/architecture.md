@@ -35,7 +35,7 @@ flowchart TB
 
         subgraph CORE["rg-plat-core-dev-eus-001"]
             direction TB
-            LOG["Log Analytics log-plat-dev-eus-001<br/>30 days, 0.15 GB a day cap"]
+            LOG["Log Analytics log-plat-dev-eus-001<br/>30 days, 0.10 GB a day cap"]
             HUB["Hub VNet vnet-plat-hub-dev-eus-001<br/>10.10.0.0/24, subnet shared + NSG"]
             KV["Key Vault kv-plat-dev-eus...<br/>RBAC, firewall deny, soft delete"]
         end
@@ -129,7 +129,7 @@ Entra ID only accepts a token whose subject exactly matches one federated creden
 | Workflow | Trigger | Touches Azure | What it does |
 |----------|---------|---------------|--------------|
 | [ci.yml](../.github/workflows/ci.yml) | Every push to `main` and every pull request | No | `terraform fmt -check`, `validate`, `terraform test` for every module, TFLint, Checkov (soft fail), and a Markdown link check of the docs |
-| [deploy.yml](../.github/workflows/deploy.yml) | Pull requests, push to `main`, manual | Yes (OIDC) | Plan on pull requests. On `main`: plan, save the plan, wait for approval in `production`, apply that saved plan, then upload [app/](../app/) to the Static Web App |
+| [deploy.yml](../.github/workflows/deploy.yml) | Pull requests, push to `main`, manual | Yes (OIDC) | Plan dev and prod on pull requests. On `main`: for dev, plan, save the plan, wait for approval in `production`, apply that saved plan, upload [app/](../app/) and smoke test; then the same for prod, only if every dev job passed. The steps live in the reusable [terraform-environment.yml](../.github/workflows/terraform-environment.yml) |
 | [drift.yml](../.github/workflows/drift.yml) | Daily at 07:23 UTC, manual | Yes, read only | `terraform plan -detailed-exitcode` of dev. Opens or comments on one issue labelled `drift`, closes it on the first clean run. A second job runs the site smoke test and does the same with an issue labelled `site` |
 
 Both Azure workflows skip with a notice when the secrets and state variables are not set, so forks and fresh clones stay green.
@@ -160,7 +160,8 @@ flowchart TD
     M -- approve --> O["OIDC login as environment:production<br/>terraform apply of the saved plan only"]
     O --> S
     S --> T["smoke test the live site<br/>status, headers, 404, HTTPS"]
-    T --> P["Azure matches main<br/>state versioned in blob storage"]
+    T -- "dev passed" --> U["prod: same steps with<br/>platform.prod.tfstate and<br/>its own approval"]
+    U --> P["Azure matches main<br/>state versioned in blob storage"]
 
     P --> Q["drift.yml every day<br/>plan -detailed-exitcode"]
     Q -- "exit 0" --> Q0["Close any open drift issue"]
@@ -178,6 +179,7 @@ flowchart TD
 | Pull request | Real `terraform plan` against Azure on the run page | Approving code without seeing what it will do |
 | Merge | Code review | Unreviewed changes on `main` |
 | Apply | `production` environment with a required reviewer | Any change reaching Azure without a named person's approval |
+| Promotion | prod runs only after dev was applied and its live site passed the smoke test | A change that breaks dev reaching prod |
 | Apply | Apply runs the saved plan file from the same run | Applying anything that was not in the reviewed plan. A saved plan fails if state changed after it was made |
 | Apply | `concurrency` with `cancel-in-progress: false`, plus the blob lease lock | Two runs writing state at once, or an apply killed half way |
 | Azure | Policy: allowed locations, no public IPs on NICs, required tags | Changes from any source (portal, CLI, pipeline) that break the rules |
@@ -212,6 +214,7 @@ Each significant choice has its own record in [decisions/](decisions/README.md):
 - [0017](decisions/0017-post-deploy-smoke-test.md) Smoke test the live site after every deploy
 - [0018](decisions/0018-daily-live-site-check.md) Run the site smoke test every day, with one self-closing issue
 - [0019](decisions/0019-shared-init-composite-action.md) Share the Azure login and init steps in a local composite action
+- [0020](decisions/0020-promote-dev-to-prod.md) Promote dev to prod with one reusable workflow
 
 ## Lessons learned while building
 

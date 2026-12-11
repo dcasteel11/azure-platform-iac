@@ -23,6 +23,7 @@ The platform is built one step at a time. Each step is a working, validated chan
 - [x] **16. Post-deploy smoke test** - after every site upload, `scripts/smoke-test.sh` checks the live site: home page 200, every header in `staticwebapp.config.json` with its exact value, the custom 404 page and the HTTP to HTTPS redirect, with about two minutes of retries and a result table on the run page; CI lints it with shellcheck and tests it against a local fake site that must make it fail on each kind of breakage (see [scripts/](scripts/README.md) and ADR 0017)
 - [x] **17. Daily live site check** - a `live site check` job in the daily drift workflow reads the site URL from state and runs the same smoke test (3 rounds, 20 seconds apart); a failure opens or comments on one issue labelled `site` with the result table and fails the run, the first passing check closes it; independent of the drift job so a failed plan cannot hide a broken site (see [drift.yml](.github/workflows/drift.yml) and ADR 0018)
 - [x] **18. Shared init action** - the Terraform install, OIDC login, state access check, provider registration and `terraform init` steps of all five Azure jobs in deploy.yml and drift.yml move into one local composite action with two switches (`check-state-access`, `register-providers`); provider list in one `PROVIDER_NAMESPACES` value; new `workflow lint` CI job runs actionlint, which also checks the inputs passed to the action; Dependabot scans the action folder (see [terraform-azure-init](.github/actions/terraform-azure-init/README.md) and ADR 0019)
+- [x] **19. Promote dev to prod** - plan, apply and site upload for one environment move into the reusable workflow [terraform-environment.yml](.github/workflows/terraform-environment.yml); `deploy.yml` calls it for dev, then for prod only when every dev job passed (apply, site upload and smoke test); both plans on pull requests; plan artifacts per environment; Log Analytics caps split (dev 0.10, prod 0.05 GB a day) because the free 5 GB is per billing account (see ADR 0020)
 
 ## Later
 
@@ -30,7 +31,8 @@ The roadmap is complete. Extensions, roughly in order:
 
 
 - Converge with azure-hub-spoke-terraform: widen its azurerm range to 5.x, accept existing resource groups and names, tag a release, then use it as the module source here with `moved` blocks (see ADR 0009)
-- Prod stage in the deploy pipeline: plan and apply `environments/prod.tfvars` with its own state key after dev succeeds, and add prod to the drift check as a matrix entry
+- Add prod to the drift check and the daily live site check as a matrix entry, with the environment in the issue title
+- A separate `prod` GitHub environment (second federated credential in the bootstrap) with its own reviewers or a wait timer
 - Delete locks on prod resource groups (needs a role beyond Contributor for the pipeline)
 - Private endpoints: turn on the Key Vault one (already supported by the module) and add an Azure Monitor Private Link Scope for the workspace
 - Log volume alert on the workspace before the daily cap is hit (can reuse the action group from step 14)

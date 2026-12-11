@@ -30,6 +30,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Post-deploy smoke test of the site (extension) | Done |
 | Daily live site check with a self-closing issue (extension) | Done |
 | Shared login and init steps for all pipeline jobs (extension) | Done |
+| Promote dev to prod in the deploy pipeline (extension) | Done |
 
 ## Repository layout
 
@@ -38,7 +39,8 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 ├── .github/
 │   ├── actions/terraform-azure-init/ # shared install, OIDC login and init for every Azure job
 │   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov, doc links, actionlint on every push and PR
-│   ├── workflows/deploy.yml # plan on PR, approved apply on main, site upload (OIDC, no secrets)
+│   ├── workflows/deploy.yml # plan dev and prod on PR; on main promote dev, then prod (OIDC, no secrets)
+│   ├── workflows/terraform-environment.yml # reusable: plan, approved apply, site upload for one environment
 │   ├── workflows/drift.yml  # daily: read-only plan of dev and a live site check, each with its own issue
 │   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
 ├── bootstrap/             # one-time script: state storage and GitHub OIDC identity
@@ -149,7 +151,7 @@ To deploy to your own Azure subscription, follow [docs/getting-started.md](docs/
 
 ## Deploy pipeline
 
-`deploy.yml` runs `terraform plan` on every pull request and shows it on the run page. On `main` it plans again, saves the plan, and waits for approval in the `production` environment before applying that exact plan. Login uses OIDC, so no client secret exists. Until the bootstrap values are added as secrets and variables, plan and apply skip with a notice. Every job that talks to Azure starts with the same [terraform-azure-init](.github/actions/terraform-azure-init/README.md) composite action (install, OIDC login, init), so the setup is written once. See [ADR 0005](docs/decisions/0005-deploy-pipeline.md) and [ADR 0019](docs/decisions/0019-shared-init-composite-action.md).
+`deploy.yml` runs `terraform plan` for dev and prod on every pull request and shows both on the run page. On `main` it promotes the change: dev is planned, approved in the `production` environment, applied from that exact saved plan, and its site is uploaded and smoke tested; only if all of that passed does prod go through the same steps with its own approval. Both environments use one reusable workflow, [terraform-environment.yml](.github/workflows/terraform-environment.yml), so they cannot drift apart. Login uses OIDC, so no client secret exists. Until the bootstrap values are added as secrets and variables, plan and apply skip with a notice. Every job that talks to Azure starts with the same [terraform-azure-init](.github/actions/terraform-azure-init/README.md) composite action (install, OIDC login, init), so the setup is written once. See [ADR 0005](docs/decisions/0005-deploy-pipeline.md), [ADR 0019](docs/decisions/0019-shared-init-composite-action.md) and [ADR 0020](docs/decisions/0020-promote-dev-to-prod.md).
 
 ## Cost guardrail
 
@@ -157,11 +159,11 @@ Before anything billable is deployed, [modules/budget](modules/budget/) puts a m
 
 ## Environments
 
-Dev and prod run the same Terraform code. Only the values in [environments/](environments/) and the state key differ, so a dev change can never touch prod state. Each environment gets a `core` resource group for shared platform services and an `app` resource group for the workload, for example `rg-plat-core-dev-eus-001`. The pipeline deploys dev; prod is planned locally for now. See [ADR 0007](docs/decisions/0007-environments-with-tfvars.md).
+Dev and prod run the same Terraform code. Only the values in [environments/](environments/) and the state key differ, so a dev change can never touch prod state. Each environment gets a `core` resource group for shared platform services and an `app` resource group for the workload, for example `rg-plat-core-dev-eus-001`. The pipeline deploys dev first and promotes the same commit to prod only after dev passed (see [ADR 0020](docs/decisions/0020-promote-dev-to-prod.md)). See [ADR 0007](docs/decisions/0007-environments-with-tfvars.md).
 
 ## Logging
 
-Each environment has a Log Analytics workspace in its `core` resource group, for example `log-plat-dev-eus-001`, built by [modules/log-analytics](modules/log-analytics/). It keeps 30 days of data and has a 0.15 GB daily ingestion cap, which keeps a month inside the free 5 GB. The subscription activity log (every create, change and delete) is sent to the dev workspace, and the workspace logs who queried it. Later steps send their diagnostics to the same place. See [ADR 0008](docs/decisions/0008-log-analytics-free-tier.md).
+Each environment has a Log Analytics workspace in its `core` resource group, for example `log-plat-dev-eus-001`, built by [modules/log-analytics](modules/log-analytics/). It keeps 30 days of data and has a daily ingestion cap (dev 0.10 GB, prod 0.05 GB). The free 5 GB a month is shared by the billing account, so the two caps together keep a month inside it. The subscription activity log (every create, change and delete) is sent to the dev workspace, and the workspace logs who queried it. Later steps send their diagnostics to the same place. See [ADR 0008](docs/decisions/0008-log-analytics-free-tier.md).
 
 ## Networking
 

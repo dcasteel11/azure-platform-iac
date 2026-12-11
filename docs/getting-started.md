@@ -81,9 +81,10 @@ Every apply now waits for you to approve it.
 ## 6. First deploy
 
 1. **Actions > deploy > Run workflow**, branch `main`, **Run workflow**.
-2. `check Azure settings` and `terraform plan` run. Open the run and read the **Terraform plan** summary. A first plan creates about 40 resources: resource groups, budget, workspace, network, Key Vault, policy assignments and the Static Web App. Nothing should be destroyed. See [Reading a plan](runbook.md#reading-a-plan).
-3. `terraform apply` shows **Waiting for review**. Click **Review deployments**, tick `production`, **Approve and deploy**.
-4. The apply takes a few minutes, then `deploy site` uploads the sample site and prints its URL in the run summary.
+2. `check Azure settings` and `dev / terraform plan` run. Open the run and read the **Terraform plan: dev** summary. A first plan creates about 40 resources: resource groups, budget, workspace, network, Key Vault, policy assignments and the Static Web App. Nothing should be destroyed. See [Reading a plan](runbook.md#reading-a-plan).
+3. `dev / terraform apply` shows **Waiting for review**. Click **Review deployments**, tick `production`, **Approve and deploy**.
+4. The apply takes a few minutes, then `dev / deploy site` uploads the sample site, prints its URL and smoke tests it.
+5. Only if all of dev passed, prod starts: read **Terraform plan: prod** (fewer resources, because the budget, policy, alerts and Defender settings are owned by dev), then approve `prod / terraform apply` the same way. prod gets its own site URL.
 
 If a step fails, the [pipeline failures table](runbook.md#pipeline-failures) lists the common errors and fixes.
 

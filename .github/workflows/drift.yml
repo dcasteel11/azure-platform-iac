@@ -2,7 +2,7 @@
 # Drift detection: does Azure still match the code on main?
 #
 # Once a day this runs "terraform plan -detailed-exitcode" for dev with the
-# same login, state and inputs as deploy.yml. The exit code tells the story:
+# same login, state and inputs as the deploy pipeline. The exit code tells the story:
 #
 #   0  no changes   Azure matches main. Any open drift issue is closed.
 #   1  error        The job fails, and GitHub emails you about the failed run.
@@ -56,7 +56,8 @@ concurrency:
   group: drift
   cancel-in-progress: false
 
-# Keep these in step with deploy.yml. The install, login and init steps are
+# Keep these in step with terraform-environment.yml (called by deploy.yml).
+# Only dev is checked for now; prod is on the roadmap. The install, login and init steps are
 # shared through .github/actions/terraform-azure-init, but these values are
 # not. If an input differs (for example the Key Vault role assignments), the
 # plan would report changes that are not drift.

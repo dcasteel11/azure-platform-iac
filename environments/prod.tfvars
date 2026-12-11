@@ -29,6 +29,10 @@ budget_enabled = false
 # prod still gets its own workspace for its own resources.
 activity_log_enabled = false
 
+# Shares the free 5 GB a month with dev's workspace (see dev.tfvars):
+# 0.10 + 0.05 = 0.15 GB a day for both together.
+log_analytics_daily_quota_gb = 0.05
+
 # Hub-and-spoke network (step 8). Same shape as dev, different ranges, so the
 # two environments could be peered later without overlapping.
 hub_network = {

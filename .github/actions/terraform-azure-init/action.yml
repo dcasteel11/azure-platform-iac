@@ -1,7 +1,8 @@
 # -----------------------------------------------------------------------------
 # terraform-azure-init: the shared start of every job that talks to Azure.
 #
-# deploy.yml (plan, apply, deploy site) and drift.yml (drift check, live site
+# terraform-environment.yml (plan, apply, deploy site; called by deploy.yml
+# for dev and prod) and drift.yml (drift check, live site
 # check) all need the same steps before they can do their real work:
 #
 #   1. install Terraform (the same version everywhere)

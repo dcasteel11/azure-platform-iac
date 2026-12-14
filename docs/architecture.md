@@ -130,7 +130,7 @@ Entra ID only accepts a token whose subject exactly matches one federated creden
 |----------|---------|---------------|--------------|
 | [ci.yml](../.github/workflows/ci.yml) | Every push to `main` and every pull request | No | `terraform fmt -check`, `validate`, `terraform test` for every module, TFLint, Checkov (soft fail), and a Markdown link check of the docs |
 | [deploy.yml](../.github/workflows/deploy.yml) | Pull requests, push to `main`, manual | Yes (OIDC) | Plan dev and prod on pull requests. On `main`: for dev, plan, save the plan, wait for approval in `production`, apply that saved plan, upload [app/](../app/) and smoke test; then the same for prod, only if every dev job passed. The steps live in the reusable [terraform-environment.yml](../.github/workflows/terraform-environment.yml) |
-| [drift.yml](../.github/workflows/drift.yml) | Daily at 07:23 UTC, manual | Yes, read only | `terraform plan -detailed-exitcode` of dev. Opens or comments on one issue labelled `drift`, closes it on the first clean run. A second job runs the site smoke test and does the same with an issue labelled `site` |
+| [drift.yml](../.github/workflows/drift.yml) | Daily at 07:23 UTC, manual | Yes, read only | `terraform plan -detailed-exitcode` of dev and prod (a matrix job each). Opens or comments on one issue per environment labelled `drift`, closes it on the first clean run; an environment with an empty state is skipped. A second job runs the site smoke test per environment and does the same with an issue labelled `site` |
 
 Both Azure workflows skip with a notice when the secrets and state variables are not set, so forks and fresh clones stay green.
 
@@ -215,6 +215,7 @@ Each significant choice has its own record in [decisions/](decisions/README.md):
 - [0018](decisions/0018-daily-live-site-check.md) Run the site smoke test every day, with one self-closing issue
 - [0019](decisions/0019-shared-init-composite-action.md) Share the Azure login and init steps in a local composite action
 - [0020](decisions/0020-promote-dev-to-prod.md) Promote dev to prod with one reusable workflow
+- [0021](decisions/0021-drift-check-every-environment.md) Drift and live site checks for every environment
 
 ## Lessons learned while building
 

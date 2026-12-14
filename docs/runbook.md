@@ -139,18 +139,18 @@ Delete `state-backup.json` afterwards. State files can contain secrets.
 
 ### Drift issue
 
-The daily [drift check](../.github/workflows/drift.yml) opened (or commented on) an issue labelled `drift`.
+The daily [drift check](../.github/workflows/drift.yml) opened (or commented on) an issue labelled `drift`. The title says which environment, for example "Drift detected in prod"; each environment has its own issue.
 
 1. Open the linked run and read the full plan in the log.
 2. **Changed outside Terraform** lists what someone changed in the portal or CLI. Decide:
    - The change was a mistake: Actions > **deploy** > **Run workflow** on `main` and approve. Terraform puts it back.
    - The change should stay: make the same change in code through a pull request. Once applied, the plan is clean.
 3. **Planned changes** with nothing outside Terraform usually means a merged change waiting for approval. Approve or reject the waiting deploy.
-4. The next clean drift run closes the issue. To check right away: Actions > **drift** > **Run workflow**.
+4. The next clean drift run of that environment closes its issue (a clean dev run does not close the prod one). To check right away: Actions > **drift** > **Run workflow**.
 
 ### Site issue
 
-The daily `live site check` job in [drift.yml](../.github/workflows/drift.yml) opened (or commented on) an issue labelled `site`. The issue has the smoke test table; the `FAIL` rows say what is wrong.
+The daily `live site check` job in [drift.yml](../.github/workflows/drift.yml) opened (or commented on) an issue labelled `site`, one per environment ("Live site check failed in prod"). The issue has the smoke test table; the `FAIL` rows say what is wrong.
 
 1. One header `FAIL`: compare the live headers with `app/staticwebapp.config.json`. If a merged change to that file is still waiting for approval in the deploy workflow, approve it; otherwise Actions > **deploy** > **Run workflow** on `main` uploads `app/` again and re-tests it.
 2. Every check `FAIL` with a connection error: the site is down or gone. Check the Static Web App in the `app` resource group and the Service Health alert email (step 14). If the app was deleted, the drift issue will list it too; a deploy run puts it back.

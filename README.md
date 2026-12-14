@@ -41,7 +41,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 │   ├── workflows/ci.yml   # fmt, validate, test, TFLint, Checkov, doc links, actionlint on every push and PR
 │   ├── workflows/deploy.yml # plan dev and prod on PR; on main promote dev, then prod (OIDC, no secrets)
 │   ├── workflows/terraform-environment.yml # reusable: plan, approved apply, site upload for one environment
-│   ├── workflows/drift.yml  # daily: read-only plan of dev and a live site check, each with its own issue
+│   ├── workflows/drift.yml  # daily: read-only plan and live site check of dev and prod, one issue per check and environment
 │   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
 ├── bootstrap/             # one-time script: state storage and GitHub OIDC identity
 ├── app/                   # sample site uploaded to the Static Web App by the pipeline
@@ -187,7 +187,7 @@ The same smoke test also runs every day in the `live site check` job of [drift.y
 
 ## Drift detection
 
-Drift is when Azure no longer matches the code, usually because someone changed a resource in the portal. [drift.yml](.github/workflows/drift.yml) runs `terraform plan -detailed-exitcode` for dev every day at 07:23 UTC (or on demand from the Actions tab) with the same login, state and inputs as the deploy pipeline. It never applies. Exit code 2 means drift: the job opens an issue labelled `drift` that lists what changed outside Terraform and what the next apply would do, or comments on the issue already open. The first clean run closes it. The issue shows resource addresses only, because the repo is public; the full plan stays in the run log, where GitHub masks the secrets. See [ADR 0013](docs/decisions/0013-scheduled-drift-detection.md).
+Drift is when Azure no longer matches the code, usually because someone changed a resource in the portal. [drift.yml](.github/workflows/drift.yml) runs `terraform plan -detailed-exitcode` for dev and prod (one matrix job each) every day at 07:23 UTC (or on demand from the Actions tab) with the same login, state and inputs as the deploy pipeline. It never applies. Exit code 2 means drift: the job opens an issue labelled `drift` for that environment (for example "Drift detected in prod") that lists what changed outside Terraform and what the next apply would do, or comments on that environment's issue if one is open. The first clean run of that environment closes it. An environment that has never been applied is skipped with a notice. The issue shows resource addresses only, because the repo is public; the full plan stays in the run log, where GitHub masks the secrets. See [ADR 0013](docs/decisions/0013-scheduled-drift-detection.md) and [ADR 0021](docs/decisions/0021-drift-check-every-environment.md).
 
 ## Security alerts
 

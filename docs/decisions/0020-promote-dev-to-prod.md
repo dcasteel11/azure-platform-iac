@@ -31,5 +31,5 @@ Options considered:
 - Every merge to `main` now asks for two approvals when both environments have changes. Changes that only touch docs or `app/` still need none (apply is skipped when the plan has no changes), but the site is uploaded to both apps.
 - Check names change from `deploy / terraform plan` to `deploy / dev / terraform plan` and `deploy / prod / terraform plan`. A branch protection rule that requires the old name must be updated.
 - The first run on `main` after this merges creates all of prod (resource groups, workspace, network, Key Vault, a second Free Static Web App). prod's Key Vault has purge protection, so it cannot be fully deleted for 30 days after a destroy.
-- The daily drift check still covers dev only. Adding prod is a follow-up: a matrix entry in `drift.yml` with an environment name in the issue title.
+- The daily drift check still covers dev only. Adding prod is a follow-up: a matrix entry in `drift.yml` with an environment name in the issue title. Done in ADR 0021.
 - A separate `prod` GitHub environment (for example with a wait timer or a different reviewer) needs a second federated credential from the bootstrap. Pass it as `github-environment: prod` once it exists.

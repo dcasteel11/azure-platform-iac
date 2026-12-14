@@ -1,0 +1,253 @@
+# -----------------------------------------------------------------------------
+# terraform-environment: plan, apply and site upload for ONE environment.
+#
+# A reusable workflow (on: workflow_call). It never runs by itself: deploy.yml
+# calls it once for dev and then once for prod, so both environments go
+# through exactly the same steps and only the inputs differ. See
+# docs/decisions/0020-promote-dev-to-prod.md.
+#
+# What runs depends on the "deploy" input:
+#   deploy: false (pull requests)  -> plan only, summary on the run page
+#   deploy: true  (push to main)   -> plan, save the plan, apply that exact
+#                                     plan after approval in the GitHub
+#                                     environment, upload app/ to this
+#                                     environment's Static Web App, smoke test
+#
+# The caller must grant "id-token: write" (OIDC login) and pass the secrets
+# with "secrets: inherit". Repository variables (vars.*) are readable here.
+#
+# Login uses OIDC, so no client secret exists. The OIDC subject of each job is
+# the same as before this workflow existed: "pull_request" for plans on pull
+# requests, "environment:<github-environment>" for apply, and the main branch
+# for plan and site upload on main. Calling a reusable workflow does not
+# change the subject, so the bootstrap's federated credentials still match.
+# -----------------------------------------------------------------------------
+name: terraform environment
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Platform environment name. Picks environments/<name>.tfvars and the state key platform.<name>.tfstate.
+        required: true
+        type: string
+      deploy:
+        description: Apply and upload the site after the plan. Only true for pushes to main.
+        required: false
+        type: boolean
+        default: false
+      github-environment:
+        description: GitHub environment the apply job waits on for approval. Must match a bootstrap federated credential (env-<name>).
+        required: false
+        type: string
+        default: production
+
+# Values the jobs below share. A reusable workflow does not inherit the
+# caller's env, so they live here. drift.yml has its own copy for dev; keep
+# the inputs (TF_VAR_*) the same, or the drift check reports false changes.
+env:
+  TF_VERSION: "1.9.8"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  # Each environment has its own tfvars file and its own state blob, so a
+  # prod run can never read or write dev's state.
+  TFVARS_FILE: environments/${{ inputs.environment }}.tfvars
+  STATE_KEY: platform.${{ inputs.environment }}.tfstate
+  # Resource providers the plan and apply jobs register before init. Add a
+  # namespace here with the first resource that needs it (and to
+  # resource_providers_to_register in providers.tf).
+  PROVIDER_NAMESPACES: "Microsoft.Consumption Microsoft.Insights Microsoft.OperationalInsights Microsoft.Security Microsoft.Web"
+  # azurerm reads these to log in with the OIDC token instead of a secret.
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  # Optional extra budget alert recipients as a JSON list, for example
+  # ["me@example.com"]. A secret, so the addresses are masked in logs.
+  # Only the environment with budget_enabled = true (dev) uses it.
+  TF_VAR_budget_contact_emails: ${{ secrets.BUDGET_ALERT_EMAILS || '[]' }}
+  # Optional Key Vault role assignments as a JSON object, for example
+  # {"owner":{"principal_id":"<your object id>","role_definition_name":"Key Vault Secrets Officer","principal_type":"User"}}
+  # A repository variable, so object IDs stay out of the code. Only Key Vault
+  # roles work: the pipeline's role-granting permission is limited to them.
+  # The same assignments are made on every environment's vault.
+  TF_VAR_key_vault_role_assignments: ${{ vars.KEY_VAULT_ROLE_ASSIGNMENTS || '{}' }}
+
+jobs:
+  plan:
+    name: terraform plan
+    runs-on: ubuntu-latest
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Install Terraform, OIDC login, state access check, provider
+      # registration and init, shared with drift.yml. See
+      # .github/actions/terraform-azure-init/README.md.
+      - name: terraform azure init
+        uses: ./.github/actions/terraform-azure-init
+        with:
+          terraform-version: ${{ env.TF_VERSION }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          state-container: ${{ vars.TFSTATE_CONTAINER }}
+          state-key: ${{ env.STATE_KEY }}
+          register-providers: ${{ env.PROVIDER_NAMESPACES }}
+
+      # -detailed-exitcode: 0 = no changes, 1 = error, 2 = changes to apply.
+      - name: terraform plan
+        id: plan
+        run: |
+          set +e
+          terraform plan -var-file="$TFVARS_FILE" -lock-timeout=5m -detailed-exitcode -out=tfplan
+          code=$?
+          set -e
+          if [ "$code" -eq 1 ]; then exit 1; fi
+          echo "changes=$([ "$code" -eq 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      # Show the plan on the run page so reviewers can read it. The heading
+      # names the environment, because one run now shows two plans.
+      - name: plan summary
+        env:
+          ENVIRONMENT_NAME: ${{ inputs.environment }}
+        run: |
+          {
+            echo "## Terraform plan: $ENVIRONMENT_NAME"
+            echo
+            echo '```'
+            terraform show -no-color tfplan | tail -c 60000
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Save the exact plan so apply runs what was reviewed, nothing newer.
+      # The artifact name includes the environment so dev's and prod's plans
+      # in the same run can never be mixed up.
+      - name: upload plan
+        if: inputs.deploy
+        uses: actions/upload-artifact@v7
+        with:
+          name: tfplan-${{ inputs.environment }}
+          path: tfplan
+          retention-days: 5
+
+  apply:
+    name: terraform apply
+    needs: plan
+    if: inputs.deploy && needs.plan.outputs.changes == 'true'
+    runs-on: ubuntu-latest
+    # The run pauses here until a required reviewer approves (set in
+    # Settings > Environments). The OIDC subject for this job is
+    # "environment:<github-environment>", which matches a bootstrap
+    # federated credential. dev and prod each wait for their own approval.
+    environment: ${{ inputs.github-environment }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}
+
+      - name: terraform azure init
+        uses: ./.github/actions/terraform-azure-init
+        with:
+          terraform-version: ${{ env.TF_VERSION }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          state-container: ${{ vars.TFSTATE_CONTAINER }}
+          state-key: ${{ env.STATE_KEY }}
+          register-providers: ${{ env.PROVIDER_NAMESPACES }}
+
+      # Applying a saved plan fails if the state changed since the plan, so
+      # nothing unreviewed can slip in.
+      - name: terraform apply
+        run: terraform apply -lock-timeout=5m tfplan
+
+  # Uploads the site in app/ to this environment's Static Web App. Runs after
+  # an approved apply, and also when apply was skipped because the plan had no
+  # changes, so a content-only change still goes out. It does not run if the
+  # plan or the apply failed or was rejected.
+  site:
+    name: deploy site
+    needs: [plan, apply]
+    if: >-
+      !cancelled()
+      && inputs.deploy
+      && needs.plan.result == 'success'
+      && (needs.apply.result == 'success' || needs.apply.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # No GitHub environment here, so the OIDC subject is the main branch,
+      # which matches the "main-branch" federated credential from bootstrap.
+      # Init with the real backend only to read outputs from state, so no
+      # access check or provider registration.
+      - name: terraform azure init
+        uses: ./.github/actions/terraform-azure-init
+        with:
+          terraform-version: ${{ env.TF_VERSION }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          state-container: ${{ vars.TFSTATE_CONTAINER }}
+          state-key: ${{ env.STATE_KEY }}
+          check-state-access: "false"
+
+      # Read the app name from state, then its deployment token from Azure.
+      # The token is masked before anything else can print it, and lives only
+      # in this job's environment. It is never stored as a GitHub secret.
+      - name: get deployment token
+        id: app
+        run: |
+          name="$(terraform output -json static_web_app_name | jq -r '. // empty')"
+          rg="$(terraform output -json resource_group_names | jq -r '.app // empty')"
+          if [ -z "$name" ] || [ -z "$rg" ]; then
+            echo "::notice::static_web_app_enabled is false (or the app is not in state yet), so there is no site to deploy."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          token="$(az staticwebapp secrets list --name "$name" --resource-group "$rg" --query properties.apiKey --output tsv)"
+          echo "::add-mask::$token"
+          echo "SWA_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "url=$(terraform output -json static_web_app_url | jq -r '. // empty')" >> "$GITHUB_OUTPUT"
+
+      # Plain upload: no build step, so app/ is served exactly as committed.
+      - name: upload site
+        if: steps.app.outputs.found == 'true'
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ env.SWA_TOKEN }}
+          action: upload
+          app_location: app
+          skip_app_build: true
+          skip_api_build: true
+
+      - name: site summary
+        if: steps.app.outputs.found == 'true'
+        env:
+          ENVIRONMENT_NAME: ${{ inputs.environment }}
+          SITE_URL: ${{ steps.app.outputs.url }}
+        run: echo "Site ($ENVIRONMENT_NAME) deployed to $SITE_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      # Check the live site, not just that the upload finished: home page 200,
+      # every header in app/staticwebapp.config.json with its exact value, the
+      # custom 404 page and the HTTP to HTTPS redirect. Retries for about two
+      # minutes while the new content reaches every edge, then fails the job
+      # with a result table on the run page. A failure here also stops the
+      # promotion to prod. See scripts/README.md.
+      - name: smoke test
+        if: steps.app.outputs.found == 'true'
+        timeout-minutes: 5
+        env:
+          SITE_URL: ${{ steps.app.outputs.url }}
+        run: scripts/smoke-test.sh "$SITE_URL" app/staticwebapp.config.json

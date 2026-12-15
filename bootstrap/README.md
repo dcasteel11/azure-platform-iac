@@ -19,7 +19,7 @@ The Azure CLI creates both once. Everything after this is managed by Terraform. 
 | Storage account | `stplattfstateeus001<suffix>` | Standard LRS, versioning, 30 day soft delete, Entra ID auth only, TLS 1.2, no public access |
 | Blob container | `tfstate` | One blob per environment, for example `platform.dev.tfstate` |
 | Entra app and service principal | `github-<owner>-<repo>` | No client secret. Federated credentials only |
-| Federated credentials | `main-branch`, `pull-requests`, `env-production` | Only this repo's main branch, PRs and `production` environment can log in |
+| Federated credentials | `main-branch`, `pull-requests`, `env-dev`, `env-production` | Only this repo's main branch, PRs and `dev` and `production` environments can log in |
 | Role assignments | Contributor and Resource Policy Contributor (subscription), Role Based Access Control Administrator limited to Key Vault roles (subscription), Storage Blob Data Contributor (state account) | For the GitHub identity. You also get Storage Blob Data Contributor on the state account |
 
 ### Why the pipeline has three roles on the subscription
@@ -62,7 +62,7 @@ Optional settings, all with defaults:
 | `LOCATION` | `eastus` | Any region in `modules/naming/main.tf` |
 | `INSTANCE` | `001` | Instance number in names |
 | `UNIQUE_SUFFIX` | from subscription ID | Override if the storage name is taken |
-| `GITHUB_ENVIRONMENT` | `production` | GitHub environment allowed to apply |
+| `GITHUB_ENVIRONMENTS` | `dev production` | GitHub environments allowed to apply, separated by spaces. One federated credential `env-<name>` each |
 | `SUBJECT_FORMAT` | `id` | `id` for the OIDC subject with owner and repo IDs (newer repos), `name` for the older name-only subject |
 
 The script is safe to run again. Each step checks whether the resource already exists, and a federated credential with an outdated subject is updated in place.
@@ -82,6 +82,10 @@ terraform plan
 ```
 
 `init` should say *Successfully configured the backend "azurerm"*. After a plan or apply, the state blob appears in the `tfstate` container in the portal.
+
+4. **Protect the GitHub environments** `dev` and `production`: run the Terraform in [github/](../github/README.md) from your own computer, or set the same rules by hand ([getting started, step 5](../docs/getting-started.md#5-add-the-approval-gate)).
+
+If you ran an earlier version of this script that only created `env-production`, run it again: it adds `env-dev` and leaves the rest as it is.
 
 ## How OIDC works here
 
@@ -106,7 +110,7 @@ The IDs never change, so if the repo is deleted and someone else creates one wit
 
 **`AADSTS700213: No matching federated identity record found for presented assertion subject '...'`** in the `azure login (OIDC)` step of `deploy.yml`.
 
-The subject GitHub sent does not match any federated credential. The error prints the exact subject. Compare it with the subjects the script printed (or with `az ad app federated-credential list --id <AZURE_CLIENT_ID> -o table`). Usually the fix is to run the script again with the right `SUBJECT_FORMAT`; it updates the existing credentials in place.
+The subject GitHub sent does not match any federated credential. The error prints the exact subject. Compare it with the subjects the script printed (or with `az ad app federated-credential list --id <AZURE_CLIENT_ID> -o table`). Usually the fix is to run the script again with the right `SUBJECT_FORMAT`; it updates the existing credentials in place. If the subject ends in `:environment:dev` and the list has no `env-dev`, the script ran before step 21: run it again to add it.
 
 **`check state access` fails with `AuthorizationPermissionMismatch`.** The GitHub identity is missing Storage Blob Data Contributor on the state account, or the role was assigned in the last few minutes. Run the script again, wait five minutes and re-run the job.
 

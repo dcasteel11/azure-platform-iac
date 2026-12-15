@@ -27,6 +27,7 @@ An ADR captures one significant decision: the context, what was decided, and the
 | [0019](0019-shared-init-composite-action.md) | Share the Azure login and init steps in a local composite action | Accepted |
 | [0020](0020-promote-dev-to-prod.md) | Promote dev to prod with one reusable workflow | Accepted |
 | [0021](0021-drift-check-every-environment.md) | Drift and live site checks for every environment | Accepted |
+| [0022](0022-github-environments-as-code.md) | GitHub environments as code, one per platform environment | Accepted |
 
 ## Template
 

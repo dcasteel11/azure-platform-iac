@@ -25,6 +25,7 @@ The platform is built one step at a time. Each step is a working, validated chan
 - [x] **18. Shared init action** - the Terraform install, OIDC login, state access check, provider registration and `terraform init` steps of all five Azure jobs in deploy.yml and drift.yml move into one local composite action with two switches (`check-state-access`, `register-providers`); provider list in one `PROVIDER_NAMESPACES` value; new `workflow lint` CI job runs actionlint, which also checks the inputs passed to the action; Dependabot scans the action folder (see [terraform-azure-init](.github/actions/terraform-azure-init/README.md) and ADR 0019)
 - [x] **19. Promote dev to prod** - plan, apply and site upload for one environment move into the reusable workflow [terraform-environment.yml](.github/workflows/terraform-environment.yml); `deploy.yml` calls it for dev, then for prod only when every dev job passed (apply, site upload and smoke test); both plans on pull requests; plan artifacts per environment; Log Analytics caps split (dev 0.10, prod 0.05 GB a day) because the free 5 GB is per billing account (see ADR 0020)
 - [x] **20. Drift and site checks for every environment** - both daily jobs in drift.yml run as a matrix over dev and prod (`fail-fast: false`); one issue per environment found by its exact title, so a clean dev run never closes prod's issue; an environment with an empty state (prod before its first apply) is skipped with a notice instead of reporting every resource as drift (see [drift.yml](.github/workflows/drift.yml) and ADR 0021)
+- [x] **21. GitHub environments as code** - separate `dev` and `production` GitHub environments managed by a small Terraform root in [github/](github/README.md) (integrations/github provider, run by hand with your own GitHub login): both accept deployments from `main` only and admins cannot bypass them; `production` needs 1 to 6 required reviewers and can have a wait timer; dev applies without waiting by default; the bootstrap adds an `env-dev` federated credential; CI validates and tests the root with a mock provider (see ADR 0022)
 
 ## Later
 
@@ -32,7 +33,7 @@ The roadmap is complete. Extensions, roughly in order:
 
 
 - Converge with azure-hub-spoke-terraform: widen its azurerm range to 5.x, accept existing resource groups and names, tag a release, then use it as the module source here with `moved` blocks (see ADR 0009)
-- A separate `prod` GitHub environment (second federated credential in the bootstrap) with its own reviewers or a wait timer
+- Branch protection on `main` (required CI checks, no force push) in the same `github/` root
 - Delete locks on prod resource groups (needs a role beyond Contributor for the pipeline)
 - Private endpoints: turn on the Key Vault one (already supported by the module) and add an Azure Monitor Private Link Scope for the workspace
 - Log volume alert on the workspace before the daily cap is hit (can reuse the action group from step 14)

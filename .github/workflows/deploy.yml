@@ -15,15 +15,21 @@
 # The plan, apply and site steps for one environment live in the reusable
 # workflow terraform-environment.yml. This file calls it twice:
 #
-#   dev   plan -> (main) approve -> apply -> upload site -> smoke test
-#                                                               |
-#   prod                     only if every dev job succeeded <--+
+#   dev   plan -> (main) apply -> upload site -> smoke test
+#                 GitHub environment "dev"           |
+#   prod        only if every dev job succeeded <----+
 #         plan -> (main) approve -> apply -> upload site -> smoke test
+#                 GitHub environment "production" (required reviewer)
 #
 # On pull requests both environments are planned (dev, then prod) and nothing
 # is applied. On main the same commit is promoted: prod is only planned after
 # dev was applied and its live site passed the smoke test, so a change that
 # breaks dev never reaches prod. See docs/decisions/0020-promote-dev-to-prod.md.
+#
+# Each apply waits on its own GitHub environment, so dev and prod can have
+# different rules: by default dev applies without waiting and prod needs a
+# reviewer. Both only accept runs from main. The rules are code in github/
+# (see github/README.md and docs/decisions/0022-github-environments-as-code.md).
 # -----------------------------------------------------------------------------
 name: deploy
 
@@ -86,6 +92,8 @@ jobs:
     with:
       environment: dev
       deploy: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      # Needs the bootstrap federated credential "env-dev".
+      github-environment: dev
     secrets: inherit
 
   # Promotion: prod starts only when every dev job succeeded or was skipped
@@ -99,4 +107,6 @@ jobs:
     with:
       environment: prod
       deploy: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      # Needs the bootstrap federated credential "env-production".
+      github-environment: production
     secrets: inherit

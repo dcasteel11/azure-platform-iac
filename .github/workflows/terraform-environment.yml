@@ -37,7 +37,7 @@ on:
         type: boolean
         default: false
       github-environment:
-        description: GitHub environment the apply job waits on for approval. Must match a bootstrap federated credential (env-<name>).
+        description: GitHub environment the apply job runs in (dev or production). Must match a bootstrap federated credential (env-<name>). Its protection rules are in github/.
         required: false
         type: string
         default: production
@@ -139,10 +139,11 @@ jobs:
     needs: plan
     if: inputs.deploy && needs.plan.outputs.changes == 'true'
     runs-on: ubuntu-latest
-    # The run pauses here until a required reviewer approves (set in
-    # Settings > Environments). The OIDC subject for this job is
-    # "environment:<github-environment>", which matches a bootstrap
-    # federated credential. dev and prod each wait for their own approval.
+    # The job only starts once the GitHub environment's rules pass: a
+    # required reviewer (production), a wait timer, and "main only" (both).
+    # The rules are code in github/ (ADR 0022). The OIDC subject for this job
+    # is "environment:<github-environment>", which matches a bootstrap
+    # federated credential: env-dev for dev, env-production for prod.
     environment: ${{ inputs.github-environment }}
     steps:
       - uses: actions/checkout@v7

@@ -74,17 +74,30 @@ For `KEY_VAULT_ROLE_ASSIGNMENTS`, get your own object ID in Cloud Shell with `az
 
 ## 5. Add the approval gate
 
-**Settings > Environments > New environment**, name it exactly `production` (the bootstrap created a federated credential for that name). Tick **Required reviewers**, add yourself, and **Save protection rules**.
+The pipeline applies dev in the GitHub environment `dev` and prod in `production` (the bootstrap created a federated credential for each). Give them their rules in one of two ways.
 
-Every apply now waits for you to approve it.
+**With Terraform (recommended)**, from your own computer with the [GitHub CLI](https://cli.github.com/) signed in:
+
+```bash
+cd github
+export GITHUB_TOKEN="$(gh auth token)"
+terraform init
+terraform apply -var github_owner=<you> -var 'production_reviewers=["<you>"]'
+```
+
+Read the plan before typing `yes`: 4 to add (two environments, two branch rules). See [github/README.md](../github/README.md).
+
+**By hand:** **Settings > Environments > New environment**, name it exactly `production`. Tick **Required reviewers** and add yourself, untick **Allow administrators to bypass**, set **Deployment branches and tags** to *Selected branches and tags* and add `main`, then **Save protection rules**. Create `dev` the same way with only the `main` branch rule.
+
+Every prod apply now waits for you to approve it. dev applies without waiting, and only from `main`.
 
 ## 6. First deploy
 
 1. **Actions > deploy > Run workflow**, branch `main`, **Run workflow**.
 2. `check Azure settings` and `dev / terraform plan` run. Open the run and read the **Terraform plan: dev** summary. A first plan creates about 40 resources: resource groups, budget, workspace, network, Key Vault, policy assignments and the Static Web App. Nothing should be destroyed. See [Reading a plan](runbook.md#reading-a-plan).
-3. `dev / terraform apply` shows **Waiting for review**. Click **Review deployments**, tick `production`, **Approve and deploy**.
+3. `dev / terraform apply` starts on its own in the `dev` environment (no approval unless you set `dev_reviewers`).
 4. The apply takes a few minutes, then `dev / deploy site` uploads the sample site, prints its URL and smoke tests it.
-5. Only if all of dev passed, prod starts: read **Terraform plan: prod** (fewer resources, because the budget, policy, alerts and Defender settings are owned by dev), then approve `prod / terraform apply` the same way. prod gets its own site URL.
+5. Only if all of dev passed, prod starts: read **Terraform plan: prod** (fewer resources, because the budget, policy, alerts and Defender settings are owned by dev), then approve `prod / terraform apply`: click **Review deployments**, tick `production`, **Approve and deploy**. prod gets its own site URL.
 
 If a step fails, the [pipeline failures table](runbook.md#pipeline-failures) lists the common errors and fixes.
 

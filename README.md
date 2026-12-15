@@ -44,6 +44,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 │   ├── workflows/drift.yml  # daily: read-only plan and live site check of dev and prod, one issue per check and environment
 │   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
 ├── bootstrap/             # one-time script: state storage and GitHub OIDC identity
+├── github/                # GitHub environments (dev, production) as code, run by hand, unit tests
 ├── app/                   # sample site uploaded to the Static Web App by the pipeline
 ├── scripts/               # smoke-test.sh (checks the live site after deploy and daily) and its tests
 ├── environments/          # dev.tfvars and prod.tfvars, one state key each
@@ -123,6 +124,10 @@ terraform -chdir=modules/alerts test
 # unit tests for the defender module (mock provider)
 terraform -chdir=modules/defender init -backend=false
 terraform -chdir=modules/defender test
+
+# GitHub environments root (mock GitHub provider, no token needed)
+terraform -chdir=github init -backend=false
+terraform -chdir=github test
 ```
 
 To deploy to your own Azure subscription, follow [docs/getting-started.md](docs/getting-started.md): free account, one-time [bootstrap](bootstrap/README.md), GitHub secrets, approval gate, first deploy.
@@ -151,7 +156,7 @@ To deploy to your own Azure subscription, follow [docs/getting-started.md](docs/
 
 ## Deploy pipeline
 
-`deploy.yml` runs `terraform plan` for dev and prod on every pull request and shows both on the run page. On `main` it promotes the change: dev is planned, approved in the `production` environment, applied from that exact saved plan, and its site is uploaded and smoke tested; only if all of that passed does prod go through the same steps with its own approval. Both environments use one reusable workflow, [terraform-environment.yml](.github/workflows/terraform-environment.yml), so they cannot drift apart. Login uses OIDC, so no client secret exists. Until the bootstrap values are added as secrets and variables, plan and apply skip with a notice. Every job that talks to Azure starts with the same [terraform-azure-init](.github/actions/terraform-azure-init/README.md) composite action (install, OIDC login, init), so the setup is written once. See [ADR 0005](docs/decisions/0005-deploy-pipeline.md), [ADR 0019](docs/decisions/0019-shared-init-composite-action.md) and [ADR 0020](docs/decisions/0020-promote-dev-to-prod.md).
+`deploy.yml` runs `terraform plan` for dev and prod on every pull request and shows both on the run page. On `main` it promotes the change: dev is planned, applied from that exact saved plan in the `dev` GitHub environment, and its site is uploaded and smoke tested; only if all of that passed does prod go through the same steps, waiting for a required reviewer in the `production` environment. Both environments only accept runs from `main`, and their rules are code in [github/](github/README.md) ([ADR 0022](docs/decisions/0022-github-environments-as-code.md)). Both environments use one reusable workflow, [terraform-environment.yml](.github/workflows/terraform-environment.yml), so they cannot drift apart. Login uses OIDC, so no client secret exists. Until the bootstrap values are added as secrets and variables, plan and apply skip with a notice. Every job that talks to Azure starts with the same [terraform-azure-init](.github/actions/terraform-azure-init/README.md) composite action (install, OIDC login, init), so the setup is written once. See [ADR 0005](docs/decisions/0005-deploy-pipeline.md), [ADR 0019](docs/decisions/0019-shared-init-composite-action.md) and [ADR 0020](docs/decisions/0020-promote-dev-to-prod.md).
 
 ## Cost guardrail
 

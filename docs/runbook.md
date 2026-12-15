@@ -59,12 +59,12 @@ Every procedure below ends in a plan. Read the summary line first, then each res
 
 2. Push and open a pull request. Wait for `ci`, `deploy / dev / terraform plan` and `deploy / prod / terraform plan` to go green.
 3. Open the `deploy` run and read **Terraform plan: dev** and **Terraform plan: prod** in the run summary (see the table above).
-4. Merge. The `deploy` run on `main` plans dev again and stops at **dev / terraform apply** with *Waiting for review*.
-5. Click **Review deployments**, tick `production`, **Approve and deploy**.
+4. Merge. The `deploy` run on `main` plans dev again and applies it straight away in the `dev` environment. (If you set `dev_reviewers` in [github/](../github/README.md), it stops at **dev / terraform apply** with *Waiting for review* first: **Review deployments**, tick `dev`, **Approve and deploy**.)
+5. Read **Terraform plan: dev** in the run summary while it applies. A dev apply you did not expect is still recoverable: dev is the place to find out, and prod has not moved.
 6. Check it worked: the apply log ends with `Apply complete! Resources: N added, N changed, N destroyed.`, then the `deploy site` job prints the site URL and a smoke test table with every check `PASS` in its summary.
-7. prod starts by itself: **prod / terraform plan** runs, then **prod / terraform apply** waits for review. Read **Terraform plan: prod** in the summary, approve, and check the same signs of success for prod.
+7. prod starts by itself: **prod / terraform plan** runs, then **prod / terraform apply** waits for review. Read **Terraform plan: prod** in the summary, then **Review deployments**, tick `production`, **Approve and deploy**, and check the same signs of success for prod.
 
-If any dev job fails (or you reject the dev approval), prod is skipped and stays as it was. Fix dev first; the next run on `main` promotes again.
+If any dev job fails (or a dev approval is rejected), prod is skipped and stays as it was. Fix dev first; the next run on `main` promotes again.
 
 If the plan on `main` has no changes, apply is skipped (shown grey) and only the site is uploaded. That is expected for docs or `app/` changes.
 

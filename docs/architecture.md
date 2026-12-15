@@ -88,13 +88,14 @@ flowchart LR
         direction TB
         PR["pull_request runs<br/>deploy.yml plan"]
         MAIN["main branch runs<br/>deploy.yml plan and site,<br/>drift.yml"]
-        ENVP["environment: production<br/>deploy.yml apply"]
+        ENVD["environment: dev<br/>dev apply, main only"]
+        ENVP["environment: production<br/>prod apply, main only,<br/>required reviewer"]
     end
 
     OIDC["GitHub OIDC issuer<br/>token.actions.githubusercontent.com"]
 
     subgraph ENTRA["Microsoft Entra ID"]
-        FED["Federated credentials<br/>pull-requests, main-branch,<br/>env-production"]
+        FED["Federated credentials<br/>pull-requests, main-branch,<br/>env-dev, env-production"]
         APP["App registration<br/>no client secret"]
         FED --- APP
     end
@@ -108,6 +109,7 @@ flowchart LR
 
     PR --> OIDC
     MAIN --> OIDC
+    ENVD --> OIDC
     ENVP --> OIDC
     OIDC -- "signed token, subject names<br/>repo + PR, branch or environment" --> FED
     APP -- "Azure access token, about 1 hour" --> AZ
@@ -122,14 +124,14 @@ flowchart LR
 | Subscription owner | Storage Blob Data Contributor (state account) | Run Terraform from Cloud Shell or a laptop against the same state |
 | People and apps that need secrets | Key Vault roles, granted in code | No access policies; the vault uses Azure RBAC only |
 
-Entra ID only accepts a token whose subject exactly matches one federated credential: this repo's pull requests, its `main` branch, or its `production` environment. Subjects use GitHub's ID-based format, so a different repo created later with the same name cannot log in.
+Entra ID only accepts a token whose subject exactly matches one federated credential: this repo's pull requests, its `main` branch, or its `dev` or `production` environment. Subjects use GitHub's ID-based format, so a different repo created later with the same name cannot log in. Both environments only accept jobs from `main`, so the environment subjects cannot be used from a feature branch; the rules are code in [github/](../github/README.md) ([ADR 0022](decisions/0022-github-environments-as-code.md)).
 
 ## Pipelines
 
 | Workflow | Trigger | Touches Azure | What it does |
 |----------|---------|---------------|--------------|
 | [ci.yml](../.github/workflows/ci.yml) | Every push to `main` and every pull request | No | `terraform fmt -check`, `validate`, `terraform test` for every module, TFLint, Checkov (soft fail), and a Markdown link check of the docs |
-| [deploy.yml](../.github/workflows/deploy.yml) | Pull requests, push to `main`, manual | Yes (OIDC) | Plan dev and prod on pull requests. On `main`: for dev, plan, save the plan, wait for approval in `production`, apply that saved plan, upload [app/](../app/) and smoke test; then the same for prod, only if every dev job passed. The steps live in the reusable [terraform-environment.yml](../.github/workflows/terraform-environment.yml) |
+| [deploy.yml](../.github/workflows/deploy.yml) | Pull requests, push to `main`, manual | Yes (OIDC) | Plan dev and prod on pull requests. On `main`: for dev, plan, save the plan, apply that saved plan in the `dev` environment, upload [app/](../app/) and smoke test; then the same for prod, only if every dev job passed, waiting for approval in `production`. The steps live in the reusable [terraform-environment.yml](../.github/workflows/terraform-environment.yml) |
 | [drift.yml](../.github/workflows/drift.yml) | Daily at 07:23 UTC, manual | Yes, read only | `terraform plan -detailed-exitcode` of dev and prod (a matrix job each). Opens or comments on one issue per environment labelled `drift`, closes it on the first clean run; an environment with an empty state is skipped. A second job runs the site smoke test per environment and does the same with an issue labelled `site` |
 
 Both Azure workflows skip with a notice when the secrets and state variables are not set, so forks and fresh clones stay green.
@@ -154,14 +156,16 @@ flowchart TD
 
     I --> J["deploy.yml on main<br/>plan -detailed-exitcode<br/>save plan as artifact"]
     J -- "no changes" --> S["site job uploads app/"]
-    J -- "changes" --> L["apply job waits on<br/>production environment"]
-    L --> M{"Required reviewer<br/>approves?"}
-    M -- reject --> N["Nothing applied"]
-    M -- approve --> O["OIDC login as environment:production<br/>terraform apply of the saved plan only"]
+    J -- "changes" --> L["dev apply job in the<br/>dev environment (main only)"]
+    L --> O["OIDC login as environment:dev<br/>terraform apply of the saved plan only"]
     O --> S
     S --> T["smoke test the live site<br/>status, headers, 404, HTTPS"]
-    T -- "dev passed" --> U["prod: same steps with<br/>platform.prod.tfstate and<br/>its own approval"]
-    U --> P["Azure matches main<br/>state versioned in blob storage"]
+    T -- "dev passed" --> U["prod plan with<br/>platform.prod.tfstate"]
+    U --> M{"Required reviewer approves<br/>in production?"}
+    M -- reject --> N["prod not changed"]
+    M -- approve --> V["OIDC login as environment:production<br/>apply, upload site, smoke test"]
+    V --> P
+    P["Azure matches main<br/>state versioned in blob storage"]
 
     P --> Q["drift.yml every day<br/>plan -detailed-exitcode"]
     Q -- "exit 0" --> Q0["Close any open drift issue"]
@@ -178,7 +182,8 @@ flowchart TD
 | Pull request | `ci.yml` format, validate, unit tests, TFLint, Checkov, link check | Broken, untested, insecure or badly documented code reaching review |
 | Pull request | Real `terraform plan` against Azure on the run page | Approving code without seeing what it will do |
 | Merge | Code review | Unreviewed changes on `main` |
-| Apply | `production` environment with a required reviewer | Any change reaching Azure without a named person's approval |
+| Apply | `production` environment with a required reviewer, no admin bypass | Any change reaching prod without a named person's approval |
+| Apply | `dev` and `production` accept jobs from `main` only (code in [github/](../github/README.md)) | A workflow on another branch using an environment's OIDC subject to log in as the apply identity |
 | Promotion | prod runs only after dev was applied and its live site passed the smoke test | A change that breaks dev reaching prod |
 | Apply | Apply runs the saved plan file from the same run | Applying anything that was not in the reviewed plan. A saved plan fails if state changed after it was made |
 | Apply | `concurrency` with `cancel-in-progress: false`, plus the blob lease lock | Two runs writing state at once, or an apply killed half way |

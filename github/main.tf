@@ -67,8 +67,9 @@ resource "github_repository_environment" "this" {
 
   # custom_branch_policies = true means "only the branches listed in
   # github_repository_environment_deployment_policy below". The other
-  # choice, protected_branches, would follow branch protection rules, which
-  # this repo does not manage in code.
+  # choice, protected_branches, would let any protected branch deploy, so a
+  # ruleset added later for another branch would quietly widen who can
+  # deploy. The ruleset in branch-protection.tf protects the same branch.
   deployment_branch_policy {
     protected_branches     = false
     custom_branch_policies = true

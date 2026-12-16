@@ -33,4 +33,4 @@ Options considered:
 - A workflow on any branch other than `main` can no longer start a job in either environment, so the environment subjects in Entra ID can only be used from `main`.
 - An existing setup must run the bootstrap again (for `env-dev`) before the next deploy on `main`, or the dev apply fails at login with *no matching federated identity record*. Until `github/` is applied, GitHub creates `dev` automatically on first use with no rules, which is the same as the default here minus the branch rule.
 - Changing who approves prod is now a pull request plus a local `terraform apply` by the repo owner. Forgetting the apply leaves GitHub out of step with the code. A future drift check could plan `github/` read-only, but it would need a GitHub token in the pipeline, which this ADR avoids on purpose.
-- Branch protection on `main` is not managed yet. It would fit in the same root later.
+- Branch protection on `main` is not managed yet. It would fit in the same root later. (Done in [ADR 0023](0023-branch-ruleset-as-code.md).)

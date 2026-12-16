@@ -85,9 +85,11 @@ terraform init
 terraform apply -var github_owner=<you> -var 'production_reviewers=["<you>"]'
 ```
 
-Read the plan before typing `yes`: 4 to add (two environments, two branch rules). See [github/README.md](../github/README.md).
+Read the plan before typing `yes`: 5 to add (two environments, two deployment branch rules, and the `protect-main` ruleset). See [github/README.md](../github/README.md).
 
-**By hand:** **Settings > Environments > New environment**, name it exactly `production`. Tick **Required reviewers** and add yourself, untick **Allow administrators to bypass**, set **Deployment branches and tags** to *Selected branches and tags* and add `main`, then **Save protection rules**. Create `dev` the same way with only the `main` branch rule.
+The ruleset means `main` only changes through a pull request whose CI checks passed, and nobody (you included) can push to it directly, force push or delete it. Check it under **Settings > Rules > Rulesets**.
+
+**By hand:** **Settings > Environments > New environment**, name it exactly `production`. Tick **Required reviewers** and add yourself, untick **Allow administrators to bypass**, set **Deployment branches and tags** to *Selected branches and tags* and add `main`, then **Save protection rules**. Create `dev` the same way with only the `main` branch rule. Then **Settings > Rules > Rulesets > New branch ruleset**: target `main`, tick **Restrict deletions**, **Require a pull request before merging** (0 approvals), **Require status checks to pass** (add the six `ci` job names listed in [github/README.md](../github/README.md#branch-protection-on-main)) and **Block force pushes**, set enforcement to **Active**.
 
 Every prod apply now waits for you to approve it. dev applies without waiting, and only from `main`.
 

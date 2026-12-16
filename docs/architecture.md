@@ -182,6 +182,7 @@ flowchart TD
 | Pull request | `ci.yml` format, validate, unit tests, TFLint, Checkov, link check | Broken, untested, insecure or badly documented code reaching review |
 | Pull request | Real `terraform plan` against Azure on the run page | Approving code without seeing what it will do |
 | Merge | Code review | Unreviewed changes on `main` |
+| Merge | `protect-main` ruleset: pull request required, the six `ci` jobs must pass (reported by GitHub Actions only), no force push or delete, no bypass (code in [github/](../github/README.md#branch-protection-on-main)) | A direct push, a red build or rewritten history reaching the branch that deploys |
 | Apply | `production` environment with a required reviewer, no admin bypass | Any change reaching prod without a named person's approval |
 | Apply | `dev` and `production` accept jobs from `main` only (code in [github/](../github/README.md)) | A workflow on another branch using an environment's OIDC subject to log in as the apply identity |
 | Promotion | prod runs only after dev was applied and its live site passed the smoke test | A change that breaks dev reaching prod |

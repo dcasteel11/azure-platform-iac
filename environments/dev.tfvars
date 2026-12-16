@@ -27,6 +27,13 @@ budget_amount  = 10
 # one subscription, one diagnostic setting. See modules/log-analytics.
 activity_log_enabled = true
 
+# The free 5 GB of Log Analytics ingestion a month is shared by the whole
+# billing account, not given per workspace. Now that the pipeline deploys
+# prod too, the two daily caps together must stay under it:
+# dev 0.10 + prod 0.05 = 0.15 GB a day, about 4.6 GB in a 31 day month.
+# dev gets more because it also holds the subscription activity log.
+log_analytics_daily_quota_gb = 0.1
+
 # Hub-and-spoke network (step 8). Ranges must not overlap prod, so dev uses
 # 10.10.x.x (hub) and 10.11.x.x (spokes) and prod uses 10.20.x.x and 10.21.x.x.
 # Each spoke key must also be in resource_group_purposes.
@@ -60,6 +67,14 @@ key_vault_private_endpoint_enabled   = false
 # true so untagged resources are denied.
 policy_enabled               = true
 policy_require_tags_enforced = false
+
+# Security and service health alerts (step 14). Activity log alerts watch the
+# whole subscription, so dev owns them like the budget and policy.
+alerts_enabled = true
+
+# Defender for Cloud plans (step 15), pinned to the Free tier. Plans are set
+# per subscription, so dev owns them like the alerts.
+defender_free_tier_enabled = true
 
 # Sample workload (step 11): a Static Web App on the Free plan. East US has no
 # Static Web Apps, so it lives in eastus2; the policy above allows that region

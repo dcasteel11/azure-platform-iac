@@ -16,7 +16,7 @@
 #   3. Blob container      tfstate
 #   4. Entra app + service principal for GitHub Actions, with federated
 #      credentials (OIDC) for the main branch, pull requests and the
-#      "production" environment. No client secret is ever created.
+#      "dev" and "production" environments. No client secret is ever created.
 #   5. Role assignments    For the GitHub identity: Contributor and
 #                          Resource Policy Contributor on the subscription,
 #                          Role Based Access Control Administrator limited by
@@ -38,7 +38,9 @@ WORKLOAD="${WORKLOAD:-plat}"
 LOCATION="${LOCATION:-eastus}"
 INSTANCE="${INSTANCE:-001}"
 STATE_CONTAINER="${STATE_CONTAINER:-tfstate}"
-GITHUB_ENVIRONMENT="${GITHUB_ENVIRONMENT:-production}"
+# GitHub environments whose jobs may log in, separated by spaces. deploy.yml
+# applies dev in "dev" and prod in "production" (ADR 0022).
+GITHUB_ENVIRONMENTS="${GITHUB_ENVIRONMENTS:-dev production}"
 APP_NAME="${APP_NAME:-github-${GITHUB_REPO//\//-}}"
 SUBJECT_FORMAT="${SUBJECT_FORMAT:-id}"
 
@@ -223,7 +225,10 @@ add_federated_credential() {
 log "Federated credentials for ${GITHUB_REPO}"
 add_federated_credential "main-branch" "repo:${SUBJECT_REPO}:ref:refs/heads/main"
 add_federated_credential "pull-requests" "repo:${SUBJECT_REPO}:pull_request"
-add_federated_credential "env-${GITHUB_ENVIRONMENT}" "repo:${SUBJECT_REPO}:environment:${GITHUB_ENVIRONMENT}"
+read -r -a ENVIRONMENT_LIST <<<"${GITHUB_ENVIRONMENTS}"
+for env_name in "${ENVIRONMENT_LIST[@]}"; do
+  add_federated_credential "env-${env_name}" "repo:${SUBJECT_REPO}:environment:${env_name}"
+done
 
 # --- 5. Roles for the GitHub identity -----------------------------------------
 # Contributor can create and change resources but cannot grant access to others
@@ -325,6 +330,10 @@ cat <<EOF
    export ARM_SUBSCRIPTION_ID=${SUBSCRIPTION_ID}
    terraform init -backend-config=backend.hcl
    terraform plan
+
+4. Protect the GitHub environments (dev and production): either run the
+   Terraform in github/ from your own computer (see github/README.md), or
+   follow docs/getting-started.md step 5 in the GitHub settings.
 
 backend.hcl was written to the current folder.
 EOF

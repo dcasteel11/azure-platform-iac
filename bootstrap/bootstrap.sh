@@ -23,6 +23,10 @@
 #                          a condition to Key Vault roles, and Storage Blob
 #                          Data Contributor on the state account. For you:
 #                          Storage Blob Data Contributor on the state account.
+#   6. Custom role         "Resource Lock Operator (<workload>)": only the
+#                          three Microsoft.Authorization/locks actions,
+#                          assigned to the GitHub identity for prod's delete
+#                          locks.
 #
 # Run it in Azure Cloud Shell (Bash), signed in as an Owner of the subscription:
 #   GITHUB_REPO=<owner>/<repo> ./bootstrap/bootstrap.sh
@@ -297,6 +301,45 @@ if [[ -z "${existing_condition}" ]]; then
 else
   echo "'${RBAC_ADMIN_ROLE}' already assigned with a condition"
 fi
+
+# --- 6. Lock role for the GitHub identity (step 23, ADR 0024) ----------------
+# prod's resource groups carry CanNotDelete locks managed by Terraform.
+# Contributor can read locks but cannot create or remove them, and the only
+# built-in roles that can (Owner, User Access Administrator) could also grant
+# any access. So the pipeline gets a tiny custom role with exactly the three
+# lock actions. The role name includes the workload because custom role names
+# must be unique in the tenant.
+LOCK_ROLE="${LOCK_ROLE:-Resource Lock Operator (${WORKLOAD})}"
+log "Custom role '${LOCK_ROLE}'"
+if [[ "$(az role definition list --custom-role-only true --name "${LOCK_ROLE}" --query 'length(@)' -o tsv)" == "0" ]]; then
+  az role definition create --output none --role-definition "$(cat <<JSON
+{
+  "Name": "${LOCK_ROLE}",
+  "IsCustom": true,
+  "Description": "Create, read and remove management locks. Used by the azure-platform-iac pipeline for prod delete locks.",
+  "Actions": [
+    "Microsoft.Authorization/locks/read",
+    "Microsoft.Authorization/locks/write",
+    "Microsoft.Authorization/locks/delete"
+  ],
+  "NotActions": [],
+  "AssignableScopes": ["${SUBSCRIPTION_SCOPE}"]
+}
+JSON
+)"
+  echo "Created '${LOCK_ROLE}'"
+  # A new role definition can take a minute to be usable in an assignment.
+  for attempt in 1 2 3 4 5 6; do
+    if [[ "$(az role definition list --custom-role-only true --name "${LOCK_ROLE}" --query 'length(@)' -o tsv)" != "0" ]]; then
+      break
+    fi
+    echo "Waiting for the role to appear (${attempt}/6)"
+    sleep 10
+  done
+else
+  echo "'${LOCK_ROLE}' already exists"
+fi
+assign_role "${SP_OBJECT_ID}" ServicePrincipal "${LOCK_ROLE}" "${SUBSCRIPTION_SCOPE}"
 
 # --- Output -------------------------------------------------------------------------
 cat >backend.hcl <<EOF

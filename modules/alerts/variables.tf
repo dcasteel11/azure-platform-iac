@@ -102,6 +102,10 @@ variable "administrative_operations" {
       operation_name = "Microsoft.Network/networkSecurityGroups/securityRules/delete"
       description    = "An NSG rule was deleted."
     }
+    resource-lock-delete = {
+      operation_name = "Microsoft.Authorization/locks/delete"
+      description    = "A resource lock was removed, so the resources it protected can be deleted again. Expected only during a planned change (docs/runbook.md)."
+    }
     defender-plan-write = {
       operation_name = "Microsoft.Security/pricings/write"
       description    = "A Defender for Cloud plan was changed. A plan on the Standard tier is billed per resource it protects."

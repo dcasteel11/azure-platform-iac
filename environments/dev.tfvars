@@ -76,6 +76,10 @@ alerts_enabled = true
 # per subscription, so dev owns them like the alerts.
 defender_free_tier_enabled = true
 
+# Delete locks (step 23) stay off in dev, so the lab can be torn down and
+# rebuilt freely and the dev apply does not need the lock role.
+resource_group_locks_enabled = false
+
 # Sample workload (step 11): a Static Web App on the Free plan. East US has no
 # Static Web Apps, so it lives in eastus2; the policy above allows that region
 # automatically while the app is enabled.

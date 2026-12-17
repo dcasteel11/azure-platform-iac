@@ -27,6 +27,7 @@ The platform is built one step at a time. Each step is a working, validated chan
 - [x] **20. Drift and site checks for every environment** - both daily jobs in drift.yml run as a matrix over dev and prod (`fail-fast: false`); one issue per environment found by its exact title, so a clean dev run never closes prod's issue; an environment with an empty state (prod before its first apply) is skipped with a notice instead of reporting every resource as drift (see [drift.yml](.github/workflows/drift.yml) and ADR 0021)
 - [x] **21. GitHub environments as code** - separate `dev` and `production` GitHub environments managed by a small Terraform root in [github/](github/README.md) (integrations/github provider, run by hand with your own GitHub login): both accept deployments from `main` only and admins cannot bypass them; `production` needs 1 to 6 required reviewers and can have a wait timer; dev applies without waiting by default; the bootstrap adds an `env-dev` federated credential; CI validates and tests the root with a mock provider (see ADR 0022)
 - [x] **22. Branch protection as code** - a `protect-main` repository ruleset in the same [github/](github/README.md#branch-protection-on-main) root: pull request required (0 approvals on a personal repo, stale approvals dismissed, threads resolved), the six `ci` jobs required and accepted only from GitHub Actions, no force push or delete, no bypass actors; protects the same branch the environments deploy from; the plan fails if a required check is not a job name in ci.yml, so a renamed job cannot silently block every merge; mock-provider unit tests (see ADR 0023)
+- [x] **23. Delete locks on prod** - new [modules/resource-locks](modules/resource-locks/) puts a `CanNotDelete` lock on prod's `core` and `app` resource groups (`resource_group_locks_enabled`, off in dev); `depends_on` creates the locks last and removes them first, so destroy still works in one step; the bootstrap adds a custom Resource Lock Operator role (only the three `Microsoft.Authorization/locks` actions) instead of Owner; new `resource-lock-delete` alert; runbook procedure for a planned change the lock blocks; mock-provider unit tests (see ADR 0024)
 
 ## Later
 
@@ -34,12 +35,11 @@ The roadmap is complete. Extensions, roughly in order:
 
 
 - Converge with azure-hub-spoke-terraform: widen its azurerm range to 5.x, accept existing resource groups and names, tag a release, then use it as the module source here with `moved` blocks (see ADR 0009)
-- Delete locks on prod resource groups (needs a role beyond Contributor for the pipeline)
 - Private endpoints: turn on the Key Vault one (already supported by the module) and add an Azure Monitor Private Link Scope for the workspace
 - Log volume alert on the workspace before the daily cap is hit (can reuse the action group from step 14)
 - Entra groups and RBAC as code
 - Turn on tag enforcement (`policy_require_tags_enforced = true`) once Policy > Compliance shows only expected exceptions, and move the assignments into one initiative if the rule list grows
-- Module tests with `terraform test` for every new module (naming, budget, resource-groups, log-analytics, network, key-vault, policy, static-web-app, alerts and defender already have them)
+- Module tests with `terraform test` for every new module (naming, budget, resource-groups, log-analytics, network, key-vault, policy, static-web-app, alerts, defender and resource-locks already have them)
 - Scheduled online link check for external URLs in the docs (CI checks internal links only, see ADR 0014)
 - Custom domain for the Static Web App (free managed certificate), added to the smoke test
 - Share the "open, comment on or close one issue" steps of drift.yml (used by the drift and site jobs) in a second composite action, and the `check` job in a reusable workflow

@@ -31,6 +31,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Daily live site check with a self-closing issue (extension) | Done |
 | Shared login and init steps for all pipeline jobs (extension) | Done |
 | Promote dev to prod in the deploy pipeline (extension) | Done |
+| Delete locks on prod resource groups (extension) | Done |
 
 ## Repository layout
 
@@ -63,6 +64,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 │   ├── static-web-app/    # Static Web App (Free) for the sample workload, unit tests
 │   ├── alerts/            # action group, security and Service Health activity log alerts, unit tests
 │   ├── defender/          # Defender for Cloud plans pinned to the Free tier, unit tests
+│   ├── resource-locks/    # CanNotDelete locks on resource groups (prod), unit tests
 │   └── budget/            # subscription budget with email alerts, unit tests
 ├── backend.tf             # remote state in Azure Blob Storage (partial config)
 ├── main.tf                # root module that composes the platform
@@ -196,11 +198,15 @@ Drift is when Azure no longer matches the code, usually because someone changed 
 
 ## Security alerts
 
-[modules/alerts](modules/alerts/) emails subscription Owners within minutes when a role is granted or removed, a policy assignment is deleted or exempted, a Key Vault is deleted, or an NSG rule changes, and when Azure Service Health reports an outage, a security advisory or an action you must take. The rules are activity log alerts on the whole subscription, so they also catch changes made in the portal and on resources Terraform does not manage, which the daily drift check cannot see. dev owns them, like the budget. Activity log alerts are free, and so are the first 1,000 emails a month. See [ADR 0015](docs/decisions/0015-activity-log-security-alerts.md).
+[modules/alerts](modules/alerts/) emails subscription Owners within minutes when a role is granted or removed, a policy assignment is deleted or exempted, a Key Vault is deleted, an NSG rule changes, or a resource lock is removed, and when Azure Service Health reports an outage, a security advisory or an action you must take. The rules are activity log alerts on the whole subscription, so they also catch changes made in the portal and on resources Terraform does not manage, which the daily drift check cannot see. dev owns them, like the budget. Activity log alerts are free, and so are the first 1,000 emails a month. See [ADR 0015](docs/decisions/0015-activity-log-security-alerts.md).
 
 ## Defender for Cloud
 
 Defender for Cloud's free tier gives a secure score and security recommendations at no cost; its paid plans are billed per resource and can be switched on by anyone with Contributor. [modules/defender](modules/defender/) writes every plan into code on the Free tier, so a paid plan turned on in the portal shows up in the daily drift issue, sends a `defender-plan-write` alert email, and is set back to Free by the next approved apply. Choosing a paid plan on purpose takes two changes in one pull request: the plan's tier and `allow_paid_plans = true`. dev owns the plans. See [ADR 0016](docs/decisions/0016-defender-free-tier-as-code.md).
+
+## Delete locks
+
+prod's `core` and `app` resource groups each carry a `CanNotDelete` lock from [modules/resource-locks](modules/resource-locks/), so nothing in prod can be deleted in the portal, by the CLI or with a leaked Contributor token until someone removes the lock, which Contributor cannot do. Removing one sends a `resource-lock-delete` alert email. The pipeline gets a small custom role from the bootstrap with only the three lock actions, instead of Owner. Terraform creates the locks after everything else and removes them first on destroy. A planned prod change that deletes or replaces a resource needs the lock lifted first ([runbook](docs/runbook.md#change-something-a-lock-protects)). dev is not locked. Locks are free. See [ADR 0024](docs/decisions/0024-delete-locks-on-prod.md).
 
 ## Naming and tags
 

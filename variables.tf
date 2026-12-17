@@ -231,3 +231,9 @@ variable "defender_free_tier_enabled" {
   type        = bool
   default     = true
 }
+
+variable "resource_group_locks_enabled" {
+  description = "Put a CanNotDelete lock on every resource group of this environment. Deletes and replacements inside the groups then fail until the lock is lifted (see docs/runbook.md). The pipeline identity needs the lock role from bootstrap/bootstrap.sh."
+  type        = bool
+  default     = false
+}

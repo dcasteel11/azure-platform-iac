@@ -59,7 +59,7 @@ flowchart TB
     KV -. "optional private endpoint<br/>in hub shared subnet (off, about $8 a month)" .-> HUB
 ```
 
-The diagram shows dev. prod has the same resource groups, workspace, network (`10.20` and `10.21`), Key Vault (30 day soft delete, purge protection) and Static Web App, but no budget, policy, activity log, alerts or Defender plans of its own, because those cover the whole subscription and dev already owns them.
+The diagram shows dev. prod has the same resource groups, workspace, network (`10.20` and `10.21`), Key Vault (30 day soft delete, purge protection) and Static Web App, plus a `CanNotDelete` lock on each of its two resource groups ([modules/resource-locks](../modules/resource-locks/)), but no budget, policy, activity log, alerts or Defender plans of its own, because those cover the whole subscription and dev already owns them.
 
 ### Resource inventory
 
@@ -70,12 +70,13 @@ The diagram shows dev. prod has the same resource groups, workspace, network (`1
 | Subscription | Consumption budget | `budget-plat-dev-eus-001` | [modules/budget](../modules/budget/) | Free |
 | Subscription | Policy assignments | `plat-allowed-locations` and others | [modules/policy](../modules/policy/) | Free |
 | Subscription | Activity log diagnostic setting | sends to the dev workspace | [modules/log-analytics](../modules/log-analytics/) | Inside the free 5 GB |
-| Subscription | Action group and 9 activity log alerts (in the dev `core` group) | `ag-plat-dev-eus-001`, `alert-<key>-plat-dev-eus-001` | [modules/alerts](../modules/alerts/) | Free (first 1,000 emails a month) |
+| Subscription | Action group and 10 activity log alerts (in the dev `core` group) | `ag-plat-dev-eus-001`, `alert-<key>-plat-dev-eus-001` | [modules/alerts](../modules/alerts/) | Free (first 1,000 emails a month) |
 | Subscription | Defender for Cloud plans (11), all on the Free tier | not named, one per plan, for example `VirtualMachines` | [modules/defender](../modules/defender/) | Free |
 | Environment | Resource groups `core` and `app` | `rg-plat-core-dev-eus-001`, `rg-plat-app-dev-eus-001` | [modules/resource-groups](../modules/resource-groups/) | Free |
 | Environment | Log Analytics workspace | `log-plat-dev-eus-001` | [modules/log-analytics](../modules/log-analytics/) | Inside the free 5 GB |
 | Environment | Hub and spoke VNets, subnets, NSGs, peering | `vnet-plat-hub-dev-eus-001`, `vnet-plat-app-dev-eus-001` | [modules/network](../modules/network/) | Free (peering traffic is billed per GB, near zero here) |
 | Environment | Key Vault and its audit log | `kv-plat-dev-eus<suffix>` | [modules/key-vault](../modules/key-vault/) | Fractions of a cent per 10,000 operations |
+| Environment (prod only) | `CanNotDelete` lock on each resource group | `cannot-delete` | [modules/resource-locks](../modules/resource-locks/) | Free |
 | Environment | Static Web App | `stapp-plat-dev-eus-001` | [modules/static-web-app](../modules/static-web-app/) | Free plan |
 
 The `<suffix>` is four characters from a hash of the subscription ID, because storage account and Key Vault names are global. Subscription, tenant and client IDs are never written in this repo.
@@ -105,6 +106,7 @@ flowchart LR
         R2["Resource Policy Contributor"]
         R3["RBAC Administrator<br/>condition: Key Vault roles only"]
         R4["Storage Blob Data Contributor<br/>on the state account only"]
+        R5["Resource Lock Operator (custom)<br/>locks read, write, delete only"]
     end
 
     PR --> OIDC
@@ -120,6 +122,7 @@ flowchart LR
 | GitHub identity | Contributor (subscription) | Create and change resources. Cannot grant access or assign policy |
 | GitHub identity | Resource Policy Contributor (subscription) | Manage the policy assignments in `modules/policy` |
 | GitHub identity | Role Based Access Control Administrator (subscription) with an ABAC condition | Grant Key Vault roles in code (`key_vault_role_assignments`), and nothing else. See [ADR 0011](decisions/0011-azure-policy-and-delegated-role-assignments.md) |
+| GitHub identity | Resource Lock Operator, a custom role with only the three `Microsoft.Authorization/locks` actions (subscription) | Manage the `CanNotDelete` locks on prod's resource groups. See [ADR 0024](decisions/0024-delete-locks-on-prod.md) |
 | GitHub identity | Storage Blob Data Contributor (state account) | Read, write and lock state |
 | Subscription owner | Storage Blob Data Contributor (state account) | Run Terraform from Cloud Shell or a laptop against the same state |
 | People and apps that need secrets | Key Vault roles, granted in code | No access policies; the vault uses Azure RBAC only |
@@ -222,6 +225,9 @@ Each significant choice has its own record in [decisions/](decisions/README.md):
 - [0019](decisions/0019-shared-init-composite-action.md) Share the Azure login and init steps in a local composite action
 - [0020](decisions/0020-promote-dev-to-prod.md) Promote dev to prod with one reusable workflow
 - [0021](decisions/0021-drift-check-every-environment.md) Drift and live site checks for every environment
+- [0022](decisions/0022-github-environments-as-code.md) GitHub environments as code, one per platform environment
+- [0023](decisions/0023-branch-ruleset-as-code.md) Protect main with a repository ruleset managed in code
+- [0024](decisions/0024-delete-locks-on-prod.md) Delete locks on prod resource groups, managed by Terraform
 
 ## Lessons learned while building
 

@@ -39,7 +39,7 @@ Every procedure below ends in a plan. Read the summary line first, then each res
 |--------|---------|---------------|
 | `+` create | A new resource | Expected from your change? |
 | `~` update in-place | An attribute changes, the resource stays | Only the attributes you meant to change |
-| `-/+` replace | Deleted and created again | Look for `# forces replacement`. A replaced Key Vault or VNet is an outage, so stop and ask why |
+| `-/+` replace | Deleted and created again | Look for `# forces replacement`. A replaced Key Vault or VNet is an outage, so stop and ask why. In prod it also fails on the delete lock, see [Change something a lock protects](#change-something-a-lock-protects) |
 | `-` destroy | Removed | Never expected in a normal change unless you removed code |
 | `<=` read | A data source | Harmless |
 
@@ -83,6 +83,22 @@ terraform apply prod.tfplan
 ```
 
 Apply only from `main` with a clean `git status`, so prod always matches reviewed code. `*.tfplan` files are ignored by Git; delete them afterwards because they can hold sensitive values.
+
+### Change something a lock protects
+
+prod's resource groups carry a `CanNotDelete` lock ([modules/resource-locks](../modules/resource-locks/), [ADR 0024](decisions/0024-delete-locks-on-prod.md)). Creating and changing things works as usual. But if the prod plan shows any `-` destroy or `-/+` replace inside `rg-plat-core-prod-*` or `rg-plat-app-prod-*` (including an NSG rule, a diagnostic setting or a Key Vault role assignment), the prod apply fails with:
+
+```text
+ScopeLocked: The scope '...' cannot perform delete operation because following scope(s) are locked: '.../resourceGroups/rg-plat-core-prod-eus-001'
+```
+
+Azure refused the delete, so the locked resource is untouched. Other changes in the same apply that finished before the error stay applied, and dev already applied; the next successful apply completes the rest. To make the change on purpose:
+
+1. **Pull request 1, lift the lock.** In `environments/prod.tfvars` set `resource_group_locks_enabled = false`. The prod plan must show only `module.resource_locks[0]...` lines, as `-` destroy. Merge and approve. Owners get a `resource-lock-delete` email; that one is expected.
+2. **Pull request 2, the change and the lock back.** Your change, plus `resource_group_locks_enabled = true` again. Because of `depends_on`, Terraform makes the change first and puts the locks back last. Check the prod plan shows your delete or replace and `+` create for the two locks.
+3. **Check it worked:** `az lock list --resource-group rg-plat-core-prod-eus-001 -o table` shows `cannot-delete` again.
+
+Do not leave prod unlocked between the two pull requests longer than you need. The daily drift check does not report a missing lock while the code says `false`.
 
 ## Roll back
 
@@ -171,7 +187,7 @@ An email from the `plat-alerts` action group means one of the watched operations
 2. If it was the pipeline's identity during an approved deploy, it is expected (Key Vault role assignments and NSG rules are managed in code). Nothing to do.
 3. If it was a person:
    - Expected (for example you granted yourself a Key Vault role in the portal): bring it into code through a pull request, or remove it.
-   - Not expected: remove the role assignment or exemption, restore the policy assignment or NSG rule by running the deploy workflow on `main`, and recover a deleted Key Vault from Key vaults > **Manage deleted vaults**. Then find out how the account was used.
+   - Not expected: remove the role assignment or exemption, restore the policy assignment, NSG rule or a removed `cannot-delete` lock by running the deploy workflow on `main`, and recover a deleted Key Vault from Key vaults > **Manage deleted vaults**. Then find out how the account was used.
 4. Service Health: read the notice in portal > Service Health. **Action required** notices usually have a deadline.
 
 For a large planned change that would send many emails, add `enabled = false` to the `module "alerts"` block in [main.tf](../main.tf) in the same pull request and remove it in the next one.
@@ -231,7 +247,7 @@ Removes everything Terraform created, for example to stop all costs after a demo
    terraform apply destroy.tfplan
    ```
 
-   Read each destroy plan before applying: every line should be `-` destroy, and the count should match what you expect.
+   Read each destroy plan before applying: every line should be `-` destroy, and the count should match what you expect. In prod the two `module.resource_locks[0]` locks are destroyed first, so the rest is not blocked. That needs lock rights, which your Owner login has.
 3. Check it worked: `Destroy complete!`, then `terraform state list` prints nothing, and the portal shows no `rg-plat-core-*` or `rg-plat-app-*` resource groups.
 4. Remove the bootstrap resources (state account and GitHub identity) only if you are finished with the platform. See [Remove everything](../bootstrap/README.md#remove-everything).
 

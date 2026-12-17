@@ -70,6 +70,13 @@ alerts_enabled = false
 # Defender for Cloud plans are per subscription and owned by dev.
 defender_free_tier_enabled = false
 
+# Delete locks (step 23). Every prod resource group gets a CanNotDelete lock:
+# nothing in prod can be deleted in the portal or by the CLI, even by an
+# Owner, until the lock is removed. A planned change that deletes or replaces
+# a prod resource needs the lock lifted first (docs/runbook.md, "Change
+# something a lock protects"). Needs the lock role from bootstrap.sh.
+resource_group_locks_enabled = true
+
 # Sample workload (step 11). The region must be one dev's policy allows, which
 # is the case while both use eastus2. The Free plan allows 10 apps per
 # subscription, so dev and prod each having one is fine.

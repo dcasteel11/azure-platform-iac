@@ -244,3 +244,30 @@ module "defender" {
   source = "./modules/defender"
   count  = var.defender_free_tier_enabled ? 1 : 0
 }
+
+# Step 23 (extension): delete locks on resource groups.
+# A CanNotDelete lock on each of this environment's resource groups, so nobody
+# can delete the group or anything in it (portal, CLI or a leaked Contributor
+# token) without first removing the lock, which Contributor cannot do. prod
+# turns it on (see tfvars); dev stays unlocked so the lab is easy to rebuild.
+#
+# depends_on lists every module that puts resources in these groups. That
+# makes Terraform create the locks last, after everything else in an apply,
+# and remove them first in a destroy, so "terraform destroy" works in one
+# step. The pipeline needs an extra role for this (Microsoft.Authorization/
+# locks/*), which bootstrap/bootstrap.sh adds as a small custom role.
+# Locks are free. See modules/resource-locks/README.md and ADR 0024.
+module "resource_locks" {
+  source = "./modules/resource-locks"
+  count  = var.resource_group_locks_enabled ? 1 : 0
+
+  scopes = module.resource_groups.ids
+
+  depends_on = [
+    module.log_analytics,
+    module.network,
+    module.key_vault,
+    module.static_web_app,
+    module.alerts,
+  ]
+}

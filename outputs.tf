@@ -89,3 +89,8 @@ output "defender_plan_tiers" {
   description = "Tier of every Defender for Cloud plan managed in code, for example { VirtualMachines = \"Free\" }. Empty where defender_free_tier_enabled = false."
   value       = var.defender_free_tier_enabled ? module.defender[0].plan_tiers : {}
 }
+
+output "resource_group_lock_ids" {
+  description = "Delete lock IDs keyed by resource group purpose, for example { core = \".../providers/Microsoft.Authorization/locks/cannot-delete\" }. Empty where resource_group_locks_enabled = false."
+  value       = var.resource_group_locks_enabled ? module.resource_locks[0].ids : {}
+}

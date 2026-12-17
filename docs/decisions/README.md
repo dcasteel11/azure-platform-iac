@@ -29,6 +29,7 @@ An ADR captures one significant decision: the context, what was decided, and the
 | [0021](0021-drift-check-every-environment.md) | Drift and live site checks for every environment | Accepted |
 | [0022](0022-github-environments-as-code.md) | GitHub environments as code, one per platform environment | Accepted |
 | [0023](0023-branch-ruleset-as-code.md) | Protect main with a repository ruleset managed in code | Accepted |
+| [0024](0024-delete-locks-on-prod.md) | Delete locks on prod resource groups, managed by Terraform | Accepted |
 
 ## Template
 

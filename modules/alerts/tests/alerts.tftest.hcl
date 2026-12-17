@@ -19,8 +19,8 @@ run "defaults_alert_owners_on_security_changes" {
   command = plan
 
   assert {
-    condition     = length(azurerm_monitor_activity_log_alert.administrative) == 8
-    error_message = "Expected 8 administrative alerts: 2 role, 2 policy, 1 Key Vault, 2 NSG rule and 1 Defender plan operations."
+    condition     = length(azurerm_monitor_activity_log_alert.administrative) == 9
+    error_message = "Expected 9 administrative alerts: 2 role, 2 policy, 1 Key Vault, 2 NSG rule, 1 resource lock and 1 Defender plan operations."
   }
 
   assert {

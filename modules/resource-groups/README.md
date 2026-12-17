@@ -62,6 +62,6 @@ terraform test
 
 ## Design notes
 
-- **No delete locks yet.** A `CanNotDelete` lock on prod groups is good practice, but creating locks needs `Microsoft.Authorization/locks/write`, which the pipeline's Contributor role does not have. Granting the pipeline more than Contributor is a decision for later, alongside RBAC as code.
+- **Delete locks live in their own module.** prod's groups are locked by [modules/resource-locks](../resource-locks/) (step 23). A lock must be created after everything inside the group and removed before it, while the groups must exist first, so the two cannot share a module without a dependency cycle.
 - **Tags are checked here too.** Azure Policy will enforce required tags in step 10. Checking in the module gives the same answer earlier, at plan time, with a clearer message.
 - **Region is per group, not per resource.** The group's region only stores its metadata. Resources inside can be in other regions, but in this platform they use the same one.

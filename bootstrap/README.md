@@ -19,16 +19,17 @@ The Azure CLI creates both once. Everything after this is managed by Terraform. 
 | Storage account | `stplattfstateeus001<suffix>` | Standard LRS, versioning, 30 day soft delete, Entra ID auth only, TLS 1.2, no public access |
 | Blob container | `tfstate` | One blob per environment, for example `platform.dev.tfstate` |
 | Entra app and service principal | `github-<owner>-<repo>` | No client secret. Federated credentials only |
-| Federated credentials | `main-branch`, `pull-requests`, `env-production` | Only this repo's main branch, PRs and `production` environment can log in |
-| Role assignments | Contributor and Resource Policy Contributor (subscription), Role Based Access Control Administrator limited to Key Vault roles (subscription), Storage Blob Data Contributor (state account) | For the GitHub identity. You also get Storage Blob Data Contributor on the state account |
+| Federated credentials | `main-branch`, `pull-requests`, `env-dev`, `env-production` | Only this repo's main branch, PRs and `dev` and `production` environments can log in |
+| Role assignments | Contributor and Resource Policy Contributor (subscription), Role Based Access Control Administrator limited to Key Vault roles (subscription), the custom Resource Lock Operator role (subscription), Storage Blob Data Contributor (state account) | For the GitHub identity. You also get Storage Blob Data Contributor on the state account |
 
-### Why the pipeline has three roles on the subscription
+### Why the pipeline has four roles on the subscription
 
 - **Contributor** creates and changes resources but cannot grant access or assign policy.
 - **Resource Policy Contributor** lets Terraform manage the Azure Policy assignments in [modules/policy](../modules/policy/) (step 10).
 - **Role Based Access Control Administrator** lets Terraform grant Key Vault access in code (`key_vault_role_assignments`). On its own this role could grant any role, including Owner, so the script adds an [Azure ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-portal) that only allows granting or removing the built-in Key Vault roles. The script stops if it finds this role assigned without a condition.
+- **Resource Lock Operator (plat)** is a custom role with only `Microsoft.Authorization/locks/read`, `write` and `delete`, so Terraform can manage the delete locks on prod's resource groups (step 23). The only built-in roles that can manage locks are Owner and User Access Administrator, and both could also grant any access.
 
-Ran the script before step 10? Run it again: it is idempotent and only adds the two new roles. See [ADR 0011](../docs/decisions/0011-azure-policy-and-delegated-role-assignments.md).
+Ran the script before step 10? Run it again: it is idempotent and only adds the roles that are missing. See [ADR 0011](../docs/decisions/0011-azure-policy-and-delegated-role-assignments.md) and [ADR 0024](../docs/decisions/0024-delete-locks-on-prod.md).
 
 The `<suffix>` is 4 characters derived from your subscription ID, because storage account names must be unique across all of Azure. It is the same every run.
 
@@ -62,7 +63,7 @@ Optional settings, all with defaults:
 | `LOCATION` | `eastus` | Any region in `modules/naming/main.tf` |
 | `INSTANCE` | `001` | Instance number in names |
 | `UNIQUE_SUFFIX` | from subscription ID | Override if the storage name is taken |
-| `GITHUB_ENVIRONMENT` | `production` | GitHub environment allowed to apply |
+| `GITHUB_ENVIRONMENTS` | `dev production` | GitHub environments allowed to apply, separated by spaces. One federated credential `env-<name>` each |
 | `SUBJECT_FORMAT` | `id` | `id` for the OIDC subject with owner and repo IDs (newer repos), `name` for the older name-only subject |
 
 The script is safe to run again. Each step checks whether the resource already exists, and a federated credential with an outdated subject is updated in place.
@@ -82,6 +83,10 @@ terraform plan
 ```
 
 `init` should say *Successfully configured the backend "azurerm"*. After a plan or apply, the state blob appears in the `tfstate` container in the portal.
+
+4. **Protect the GitHub environments** `dev` and `production`: run the Terraform in [github/](../github/README.md) from your own computer, or set the same rules by hand ([getting started, step 5](../docs/getting-started.md#5-add-the-approval-gate)).
+
+If you ran an earlier version of this script that only created `env-production`, run it again: it adds `env-dev` and leaves the rest as it is.
 
 ## How OIDC works here
 
@@ -106,9 +111,11 @@ The IDs never change, so if the repo is deleted and someone else creates one wit
 
 **`AADSTS700213: No matching federated identity record found for presented assertion subject '...'`** in the `azure login (OIDC)` step of `deploy.yml`.
 
-The subject GitHub sent does not match any federated credential. The error prints the exact subject. Compare it with the subjects the script printed (or with `az ad app federated-credential list --id <AZURE_CLIENT_ID> -o table`). Usually the fix is to run the script again with the right `SUBJECT_FORMAT`; it updates the existing credentials in place.
+The subject GitHub sent does not match any federated credential. The error prints the exact subject. Compare it with the subjects the script printed (or with `az ad app federated-credential list --id <AZURE_CLIENT_ID> -o table`). Usually the fix is to run the script again with the right `SUBJECT_FORMAT`; it updates the existing credentials in place. If the subject ends in `:environment:dev` and the list has no `env-dev`, the script ran before step 21: run it again to add it.
 
 **`check state access` fails with `AuthorizationPermissionMismatch`.** The GitHub identity is missing Storage Blob Data Contributor on the state account, or the role was assigned in the last few minutes. Run the script again, wait five minutes and re-run the job.
+
+**prod apply fails with `AuthorizationFailed` on `Microsoft.Authorization/locks/write`.** The script ran before step 23, so the GitHub identity has no lock role. Run it again; it creates the custom role and assigns it.
 
 ## Remove everything
 
@@ -117,4 +124,4 @@ az group delete --name rg-plat-tfstate-eus-001 --yes
 az ad app delete --id <AZURE_CLIENT_ID>
 ```
 
-Deleting the app also removes its service principal and role assignments. Destroy everything Terraform created **before** deleting the state account, or Terraform loses track of it.
+Deleting the app also removes its service principal and role assignments. The custom lock role stays defined (it is free); remove it with `az role definition delete --name "Resource Lock Operator (plat)"` once nothing is assigned to it. Destroy everything Terraform created **before** deleting the state account, or Terraform loses track of it.

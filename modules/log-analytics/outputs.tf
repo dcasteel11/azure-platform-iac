@@ -17,3 +17,8 @@ output "activity_log_enabled" {
   description = "True when the subscription activity log is sent to this workspace."
   value       = length(azurerm_monitor_diagnostic_setting.activity_log) == 1
 }
+
+output "volume_alert_name" {
+  description = "Name of the log volume alert rule, or null when volume_alert is not set."
+  value       = one(azurerm_monitor_scheduled_query_rules_alert_v2.volume[*].name)
+}

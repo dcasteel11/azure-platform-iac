@@ -40,6 +40,11 @@ output "log_analytics_workspace_id" {
   value       = module.log_analytics.id
 }
 
+output "log_volume_alert_name" {
+  description = "Name of the log volume alert rule, or null when log_volume_alert_enabled is false."
+  value       = module.log_analytics.volume_alert_name
+}
+
 output "hub_vnet_name" {
   description = "Name of the hub virtual network."
   value       = module.network.hub_vnet_name

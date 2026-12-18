@@ -28,6 +28,7 @@ The platform is built one step at a time. Each step is a working, validated chan
 - [x] **21. GitHub environments as code** - separate `dev` and `production` GitHub environments managed by a small Terraform root in [github/](github/README.md) (integrations/github provider, run by hand with your own GitHub login): both accept deployments from `main` only and admins cannot bypass them; `production` needs 1 to 6 required reviewers and can have a wait timer; dev applies without waiting by default; the bootstrap adds an `env-dev` federated credential; CI validates and tests the root with a mock provider (see ADR 0022)
 - [x] **22. Branch protection as code** - a `protect-main` repository ruleset in the same [github/](github/README.md#branch-protection-on-main) root: pull request required (0 approvals on a personal repo, stale approvals dismissed, threads resolved), the six `ci` jobs required and accepted only from GitHub Actions, no force push or delete, no bypass actors; protects the same branch the environments deploy from; the plan fails if a required check is not a job name in ci.yml, so a renamed job cannot silently block every merge; mock-provider unit tests (see ADR 0023)
 - [x] **23. Delete locks on prod** - new [modules/resource-locks](modules/resource-locks/) puts a `CanNotDelete` lock on prod's `core` and `app` resource groups (`resource_group_locks_enabled`, off in dev); `depends_on` creates the locks last and removes them first, so destroy still works in one step; the bootstrap adds a custom Resource Lock Operator role (only the three `Microsoft.Authorization/locks` actions) instead of Owner; new `resource-lock-delete` alert; runbook procedure for a planned change the lock blocks; mock-provider unit tests (see ADR 0024)
+- [x] **24. Log volume alert** - a log search alert in [modules/log-analytics](modules/log-analytics/) emails the step 14 action group when the last 24 hours of billable logs pass 80% of the daily cap, before Azure drops logs; checked hourly, one email when it fires and one when it clears; dev only, about $0.50 a month (`log_volume_alert_enabled`); runbook entry; mock-provider unit tests (see ADR 0025)
 
 ## Later
 
@@ -36,7 +37,7 @@ The roadmap is complete. Extensions, roughly in order:
 
 - Converge with azure-hub-spoke-terraform: widen its azurerm range to 5.x, accept existing resource groups and names, tag a release, then use it as the module source here with `moved` blocks (see ADR 0009)
 - Private endpoints: turn on the Key Vault one (already supported by the module) and add an Azure Monitor Private Link Scope for the workspace
-- Log volume alert on the workspace before the daily cap is hit (can reuse the action group from step 14)
+- Log volume alert for prod: needs an action group of its own or one shared from dev (see ADR 0025)
 - Entra groups and RBAC as code
 - Turn on tag enforcement (`policy_require_tags_enforced = true`) once Policy > Compliance shows only expected exceptions, and move the assignments into one initiative if the rule list grows
 - Module tests with `terraform test` for every new module (naming, budget, resource-groups, log-analytics, network, key-vault, policy, static-web-app, alerts, defender and resource-locks already have them)

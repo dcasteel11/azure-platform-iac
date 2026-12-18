@@ -17,7 +17,13 @@ Creates a [Log Analytics workspace](https://learn.microsoft.com/azure/azure-moni
 | Retention | First 31 days | `retention_in_days = 30` |
 | Activity log | Ingestion is free | Sent when `activity_log_enabled = true` |
 
-The daily quota is a hard stop, not an alert: once it is reached, new data is dropped until the next UTC day. For a lab that is the right trade. For production you would raise or remove the cap and alert on volume instead.
+The daily quota is a hard stop: once it is reached, new data is dropped until the workspace's daily reset hour, which Azure picks and which differs per workspace. Azure can overshoot the cap slightly. For a lab that is the right trade. For production you would raise or remove the cap.
+
+## Volume alert
+
+The cap fails silently, and the Key Vault audit log is dropped along with everything else. Set `volume_alert` to get an email first: a log search alert adds up the billable data of the last 24 hours every hour and emails the action group above 80% of the cap (80 MB for dev's 0.10 GB). It sends one email when it fires and one when the volume is back under the threshold.
+
+A log search alert is billed per rule: about $0.50 a month when it runs every 15 minutes or less often, and more when it runs faster. That is why it is off unless asked for.
 
 ## Inputs
 
@@ -33,6 +39,7 @@ The daily quota is a hard stop, not an alert: once it is reached, new data is dr
 | `subscription_id` | string | `null` | `/subscriptions/<guid>`, required when `activity_log_enabled` is true |
 | `activity_log_categories` | list(string) | all eight | Activity log categories to send |
 | `workspace_audit_enabled` | bool | `true` | Send the workspace audit log (queries run) to itself |
+| `volume_alert` | object | `null` | `action_group_id` to email, and `percent` of the daily cap (10 to 95, default 80). `null` creates no alert |
 
 ## Outputs
 
@@ -42,6 +49,7 @@ The daily quota is a hard stop, not an alert: once it is reached, new data is dr
 | `name` | Workspace name |
 | `workspace_id` | Workspace GUID used by agents and some APIs |
 | `activity_log_enabled` | True when this workspace receives the subscription activity log |
+| `volume_alert_name` | Name of the volume alert rule, or null |
 
 ## Usage
 
@@ -58,6 +66,11 @@ module "log_analytics" {
 
   activity_log_enabled = true
   subscription_id      = data.azurerm_subscription.current.id
+
+  # Optional: warn at 80% of the daily cap (about $0.50 a month)
+  volume_alert = {
+    action_group_id = module.alerts[0].action_group_id
+  }
 }
 
 # A later module sends its own logs to the same workspace:
@@ -80,6 +93,8 @@ resource "azurerm_monitor_diagnostic_setting" "key_vault" {
 - **Public query and ingestion are left on.** Private Link for the workspace (Azure Monitor Private Link Scope) is on the "Later" list with private endpoints. Access is still controlled by Entra ID and RBAC.
 - **Retention lowered later costs nothing, raised costs money.** Changing `retention_in_days` is an in-place update, not a replacement.
 
+- **A rolling 24 hours, not the cap's own day.** The cap counts from the reset hour, which Terraform cannot read. A rolling day needs no reset hour and can only warn early, never late: it always holds at least as much data as the current cap period. The `Usage` table itself lags behind ingestion, so a sudden flood can still hit the cap before the email arrives.
+
 ## Tests
 
 ```bash
@@ -88,7 +103,7 @@ terraform init -backend=false
 terraform test
 ```
 
-The tests use `mock_provider "azurerm"`, so they need no Azure account. They check that the defaults stay inside the free tier, that the activity log setting sends all eight categories to the subscription, and that bad input is rejected: retention under 30 days, a daily cap below 0.023 GB, an unknown category, and activity log enabled without a subscription.
+The tests use `mock_provider "azurerm"`, so they need no Azure account. They check that the defaults stay inside the free tier, that the activity log setting sends all eight categories to the subscription, and that bad input is rejected: retention under 30 days, a daily cap below 0.023 GB, an unknown category, and activity log enabled without a subscription. For the volume alert they check that it is off by default, that the threshold follows the cap and the percentage, and that it is rejected without a cap or at 100%.
 
 ## Useful queries
 
@@ -105,6 +120,6 @@ AzureActivity
 // How much data each table ingested this month (watch the free 5 GB)
 Usage
 | where TimeGenerated > startofmonth(now())
-| summarize GB = sum(Quantity) / 1024 by DataType
+| summarize GB = sum(Quantity) / 1000 by DataType
 | order by GB desc
 ```

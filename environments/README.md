@@ -50,6 +50,7 @@ terraform plan -var-file=environments/prod.tfvars
 | `budget_enabled`, `budget_amount` | Subscription budget (only one environment should own it) |
 | `hub_network`, `spoke_networks` | Address ranges and subnets; must not overlap between environments. Spoke keys must also be in `resource_group_purposes` |
 | `log_analytics_daily_quota_gb` | Daily ingestion cap of this environment's workspace; all environments together should stay at or below 0.15 |
+| `log_volume_alert_enabled` | Email when a day of logs nears that cap, about $0.50 a month (needs `alerts_enabled` in the same environment, so dev) |
 | `activity_log_enabled` | Send the subscription activity log to this environment's workspace (only one environment should own it) |
 
 ## Design notes

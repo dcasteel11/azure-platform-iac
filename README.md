@@ -32,6 +32,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Shared login and init steps for all pipeline jobs (extension) | Done |
 | Promote dev to prod in the deploy pipeline (extension) | Done |
 | Delete locks on prod resource groups (extension) | Done |
+| Log volume alert before the daily cap (extension) | Done |
 
 ## Repository layout
 
@@ -199,6 +200,10 @@ Drift is when Azure no longer matches the code, usually because someone changed 
 ## Security alerts
 
 [modules/alerts](modules/alerts/) emails subscription Owners within minutes when a role is granted or removed, a policy assignment is deleted or exempted, a Key Vault is deleted, an NSG rule changes, or a resource lock is removed, and when Azure Service Health reports an outage, a security advisory or an action you must take. The rules are activity log alerts on the whole subscription, so they also catch changes made in the portal and on resources Terraform does not manage, which the daily drift check cannot see. dev owns them, like the budget. Activity log alerts are free, and so are the first 1,000 emails a month. See [ADR 0015](docs/decisions/0015-activity-log-security-alerts.md).
+
+## Log volume alert
+
+Each Log Analytics workspace has a daily cap that keeps the month inside the free 5 GB, but Azure drops logs without telling anyone once it is reached. In dev, a log search alert in [modules/log-analytics](modules/log-analytics/) checks the last 24 hours of billable data every hour and emails subscription Owners above 80% of the cap. It is the only alert here that costs money, about $0.50 a month, and `log_volume_alert_enabled = false` turns it off. See [ADR 0025](docs/decisions/0025-log-volume-alert.md).
 
 ## Defender for Cloud
 

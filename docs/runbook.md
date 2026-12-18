@@ -192,6 +192,29 @@ An email from the `plat-alerts` action group means one of the watched operations
 
 For a large planned change that would send many emails, add `enabled = false` to the `module "alerts"` block in [main.tf](../main.tf) in the same pull request and remove it in the next one.
 
+### Log volume email
+
+An `alert-log-volume-...` email means the dev workspace took in more than 80% of its daily cap in the last 24 hours. At 100% Azure drops new logs, including the Key Vault audit log, until the workspace's daily reset hour.
+
+1. Portal > the workspace `log-plat-dev-eus-001` > **Logs**, find the table that grew:
+
+   ```kusto
+   Usage
+   | where TimeGenerated > ago(7d) and IsBillable == true
+   | summarize MB = sum(Quantity) by bin(TimeGenerated, 1d), DataType
+   | order by TimeGenerated desc, MB desc
+   ```
+
+2. Check if the cap was already hit. Any row here means logs were dropped:
+
+   ```kusto
+   _LogOperation
+   | where TimeGenerated > ago(2d) and Detail contains "OverQuota"
+   ```
+
+3. Fix the source, not the cap: for NSG logs, set `network_diagnostics_enabled = false` in dev.tfvars until you know why they grew. Raise `log_analytics_daily_quota_gb` only if dev and prod together stay at or below 0.15.
+4. A second email says the alert is resolved once the 24 hour total is back under the threshold.
+
 ### Defender plan changed
 
 A `defender-plan-write` email, or a drift issue that lists `module.defender[0].azurerm_security_center_subscription_pricing.this["<plan>"]`, means a Defender for Cloud plan changed outside Terraform, usually a paid plan switched on in the portal.

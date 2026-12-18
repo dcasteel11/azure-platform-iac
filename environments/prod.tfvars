@@ -33,6 +33,10 @@ activity_log_enabled = false
 # 0.10 + 0.05 = 0.15 GB a day for both together.
 log_analytics_daily_quota_gb = 0.05
 
+# Off: the action group it emails is in dev's state (alerts_enabled = false
+# below), and a second rule would cost another $0.50 a month. See ADR 0025.
+log_volume_alert_enabled = false
+
 # Hub-and-spoke network (step 8). Same shape as dev, different ranges, so the
 # two environments could be peered later without overlapping.
 hub_network = {

@@ -34,6 +34,11 @@ activity_log_enabled = true
 # dev gets more because it also holds the subscription activity log.
 log_analytics_daily_quota_gb = 0.1
 
+# Email Owners when a day of billable logs passes 80% of that cap (step 24),
+# before Azure starts dropping logs. The one alert rule in this repo that
+# costs money: about $0.50 a month. Set to false to save it.
+log_volume_alert_enabled = true
+
 # Hub-and-spoke network (step 8). Ranges must not overlap prod, so dev uses
 # 10.10.x.x (hub) and 10.11.x.x (spokes) and prod uses 10.20.x.x and 10.21.x.x.
 # Each spoke key must also be in resource_group_purposes.

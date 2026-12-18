@@ -84,6 +84,14 @@ module "log_analytics" {
   # environment with activity_log_enabled = true creates it (dev, see tfvars).
   activity_log_enabled = var.activity_log_enabled
   subscription_id      = data.azurerm_subscription.current.id
+
+  # Step 24 (extension): email the step 14 action group before the daily cap
+  # is hit and logs are dropped. Costs about $0.50 a month, so it has its own
+  # switch (dev only, see tfvars). See ADR 0025.
+  volume_alert = var.log_volume_alert_enabled ? {
+    action_group_id = module.alerts[0].action_group_id
+    percent         = var.log_volume_alert_percent
+  } : null
 }
 
 # Step 8: hub-and-spoke networking.

@@ -92,6 +92,23 @@ variable "log_analytics_daily_quota_gb" {
   default     = 0.15
 }
 
+variable "log_volume_alert_enabled" {
+  description = "Email the alerts action group when a day of billable logs nears log_analytics_daily_quota_gb. Needs alerts_enabled = true in the same environment. About $0.50 a month."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.log_volume_alert_enabled || var.alerts_enabled
+    error_message = "log_volume_alert_enabled sends to the action group that alerts_enabled creates, so set alerts_enabled = true too."
+  }
+}
+
+variable "log_volume_alert_percent" {
+  description = "Percentage of the daily cap that triggers the log volume alert (10 to 95)."
+  type        = number
+  default     = 80
+}
+
 variable "activity_log_enabled" {
   description = "Send the subscription activity log to this environment's workspace. Subscription-wide, so enable it in one environment only."
   type        = bool

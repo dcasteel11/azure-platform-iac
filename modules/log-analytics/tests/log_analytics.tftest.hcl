@@ -109,3 +109,91 @@ run "unknown_category_is_rejected" {
 
   expect_failures = [var.activity_log_categories]
 }
+
+run "volume_alert_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.volume) == 0 && output.volume_alert_name == null
+    error_message = "The volume alert costs money, so it should only exist when asked for."
+  }
+}
+
+run "volume_alert_warns_at_80_percent_of_the_cap" {
+  command = plan
+
+  variables {
+    daily_quota_gb = 0.1
+    volume_alert = {
+      action_group_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-plat-core-dev-eus-001/providers/Microsoft.Insights/actionGroups/ag-plat-dev-eus-001"
+    }
+  }
+
+  assert {
+    condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.volume[0].criteria).threshold == 80
+    error_message = "80% of a 0.1 GB cap should be a threshold of 80 MB."
+  }
+
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.volume[0].criteria).query, "IsBillable == true")
+    error_message = "Only billable data counts toward the cap, so the query must filter on it."
+  }
+
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.volume[0].evaluation_frequency == "PT1H" && azurerm_monitor_scheduled_query_rules_alert_v2.volume[0].window_duration == "P1D"
+    error_message = "The rule should check a rolling day every hour, which stays in the cheapest price tier."
+  }
+
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.volume[0].auto_mitigation_enabled
+    error_message = "The alert should be stateful, or it would email every hour."
+  }
+
+  assert {
+    condition     = output.volume_alert_name == "alert-log-volume-log-plat-dev-eus-001"
+    error_message = "The rule name should be alert-log-volume-<workspace name>."
+  }
+}
+
+run "volume_alert_follows_cap_and_percent" {
+  command = plan
+
+  variables {
+    daily_quota_gb = 0.2
+    volume_alert = {
+      action_group_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-plat-core-dev-eus-001/providers/Microsoft.Insights/actionGroups/ag-plat-dev-eus-001"
+      percent         = 50
+    }
+  }
+
+  assert {
+    condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.volume[0].criteria).threshold == 100
+    error_message = "50% of a 0.2 GB cap should be a threshold of 100 MB."
+  }
+}
+
+run "volume_alert_needs_a_cap" {
+  command = plan
+
+  variables {
+    daily_quota_gb = -1
+    volume_alert = {
+      action_group_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-plat-core-dev-eus-001/providers/Microsoft.Insights/actionGroups/ag-plat-dev-eus-001"
+    }
+  }
+
+  expect_failures = [azurerm_monitor_scheduled_query_rules_alert_v2.volume]
+}
+
+run "volume_alert_at_100_percent_is_rejected" {
+  command = plan
+
+  variables {
+    volume_alert = {
+      action_group_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-plat-core-dev-eus-001/providers/Microsoft.Insights/actionGroups/ag-plat-dev-eus-001"
+      percent         = 100
+    }
+  }
+
+  expect_failures = [var.volume_alert]
+}

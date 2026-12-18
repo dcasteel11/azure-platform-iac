@@ -87,9 +87,26 @@ variable "log_analytics_retention_days" {
 }
 
 variable "log_analytics_daily_quota_gb" {
-  description = "Daily ingestion cap for the workspace, in GB. 0.15 keeps a month inside the free 5 GB. -1 removes the cap."
+  description = "Daily ingestion cap for the workspace, in GB. The free 5 GB a month is shared by every workspace in the billing account, so the caps of all environments together should stay at or below 0.15 (see environments/*.tfvars). -1 removes the cap."
   type        = number
   default     = 0.15
+}
+
+variable "log_volume_alert_enabled" {
+  description = "Email the alerts action group when a day of billable logs nears log_analytics_daily_quota_gb. Needs alerts_enabled = true in the same environment. About $0.50 a month."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.log_volume_alert_enabled || var.alerts_enabled
+    error_message = "log_volume_alert_enabled sends to the action group that alerts_enabled creates, so set alerts_enabled = true too."
+  }
+}
+
+variable "log_volume_alert_percent" {
+  description = "Percentage of the daily cap that triggers the log volume alert (10 to 95)."
+  type        = number
+  default     = 80
 }
 
 variable "activity_log_enabled" {
@@ -218,4 +235,22 @@ variable "static_web_app_sku" {
   description = "Static Web App plan: Free ($0) or Standard (paid). Keep Free for this lab."
   type        = string
   default     = "Free"
+}
+
+variable "alerts_enabled" {
+  description = "Create the security and service health alerts (an action group and activity log alerts on the subscription). They cover the whole subscription, so only one environment should own them (dev in this lab)."
+  type        = bool
+  default     = true
+}
+
+variable "defender_free_tier_enabled" {
+  description = "Manage the Microsoft Defender for Cloud plans in code, each pinned to the Free tier, so a paid plan switched on by hand shows up as drift and is reverted by the next apply. The plans cover the whole subscription, so only one environment should own them (dev in this lab)."
+  type        = bool
+  default     = true
+}
+
+variable "resource_group_locks_enabled" {
+  description = "Put a CanNotDelete lock on every resource group of this environment. Deletes and replacements inside the groups then fail until the lock is lifted (see docs/runbook.md). The pipeline identity needs the lock role from bootstrap/bootstrap.sh."
+  type        = bool
+  default     = false
 }

@@ -44,6 +44,7 @@ provider "azurerm" {
     "Microsoft.Network",             # VNets, subnets, NSGs, peering (step 8)
     "Microsoft.OperationalInsights", # Log Analytics workspace (step 7)
     "Microsoft.PolicyInsights",      # Azure Policy compliance results (step 10)
+    "Microsoft.Security",            # Defender for Cloud plans (step 15)
     "Microsoft.Web",                 # Static Web App (step 11)
   ]
 }

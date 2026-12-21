@@ -86,12 +86,58 @@ module "log_analytics" {
   subscription_id      = data.azurerm_subscription.current.id
 
   # Step 24 (extension): email the step 14 action group before the daily cap
-  # is hit and logs are dropped. Costs about $0.50 a month, so it has its own
-  # switch (dev only, see tfvars). See ADR 0025.
+  # is hit and logs are dropped. Costs about $0.50 a month per environment, so
+  # it has its own switch (see tfvars). Step 25 turned it on in prod too, using
+  # dev's action group (see local.alerts_action_group_id below). ADR 0025, 0026.
   volume_alert = var.log_volume_alert_enabled ? {
-    action_group_id = module.alerts[0].action_group_id
+    action_group_id = local.alerts_action_group_id
     percent         = var.log_volume_alert_percent
   } : null
+}
+
+# Step 25 (extension): one action group, shared by every environment.
+# The action group belongs to the environment that owns the alerts (dev, step
+# 14). prod does not create a second one, which would mean a second set of
+# subscription-wide alerts and every email twice. Instead prod finds dev's
+# action group with a data source, which only reads: it never creates,
+# changes or deletes anything, and dev's state stays the only owner.
+#
+# The name comes from the same naming module, called with dev's environment
+# name, so it cannot drift from what dev created. No resource ID (which holds
+# the subscription ID) is ever written in a tfvars file. See ADR 0026.
+module "alerts_owner_naming" {
+  source = "./modules/naming"
+  count  = var.alerts_owner_environment != "" ? 1 : 0
+
+  workload      = var.workload
+  environment   = var.alerts_owner_environment
+  location      = var.location
+  instance      = var.instance
+  unique_suffix = local.unique_suffix
+  owner         = var.owner
+  cost_center   = var.cost_center
+
+  resource_group_purposes = ["core"]
+}
+
+# Read at plan time. If dev has not been applied yet, the plan fails with
+# "action group ... was not found": apply dev first (the deploy pipeline
+# always does, see docs/runbook.md).
+data "azurerm_monitor_action_group" "alerts_owner" {
+  count = var.alerts_owner_environment != "" ? 1 : 0
+
+  name                = module.alerts_owner_naming[0].names.action_group
+  resource_group_name = module.alerts_owner_naming[0].resource_group_names["core"]
+}
+
+locals {
+  # This environment's own action group if it creates one (dev), otherwise
+  # the owner environment's (prod), otherwise null (no alert needs one).
+  alerts_action_group_id = (
+    var.alerts_enabled ? module.alerts[0].action_group_id :
+    var.alerts_owner_environment != "" ? data.azurerm_monitor_action_group.alerts_owner[0].id :
+    null
+  )
 }
 
 # Step 8: hub-and-spoke networking.

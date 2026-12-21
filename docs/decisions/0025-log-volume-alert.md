@@ -27,4 +27,4 @@ Options considered:
 - The first alert in this repo that costs money, about $0.50 a month. The price comes from published list prices at the time of writing; check Cost analysis after a month.
 - The rolling window does not line up with the cap's own day, so it can warn a few hours after a reset even though the new period is nearly empty. Early is the right way to be wrong here.
 - `Usage` lags behind ingestion. A flood that fills the cap within an hour or two can still win the race.
-- prod has no volume alert. Its action group would have to come from dev's state or be a second one, which is on the "Later" list.
+- prod has no volume alert. Its action group would have to come from dev's state or be a second one, which is on the "Later" list. (Update: [ADR 0026](0026-shared-action-group-lookup.md) adds it to prod by looking up dev's action group by name.)

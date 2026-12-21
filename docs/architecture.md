@@ -74,7 +74,7 @@ The diagram shows dev. prod has the same resource groups, workspace, network (`1
 | Subscription | Defender for Cloud plans (11), all on the Free tier | not named, one per plan, for example `VirtualMachines` | [modules/defender](../modules/defender/) | Free |
 | Environment | Resource groups `core` and `app` | `rg-plat-core-dev-eus-001`, `rg-plat-app-dev-eus-001` | [modules/resource-groups](../modules/resource-groups/) | Free |
 | Environment | Log Analytics workspace | `log-plat-dev-eus-001` | [modules/log-analytics](../modules/log-analytics/) | Inside the free 5 GB |
-| Environment (dev only) | Log volume alert, 80% of the daily cap | `alert-log-volume-log-plat-dev-eus-001` | [modules/log-analytics](../modules/log-analytics/) | About $0.50 a month |
+| Environment | Log volume alert, 80% of the daily cap, emails dev's action group (prod finds it by name) | `alert-log-volume-log-plat-dev-eus-001` | [modules/log-analytics](../modules/log-analytics/) | About $0.50 a month per environment |
 | Environment | Hub and spoke VNets, subnets, NSGs, peering | `vnet-plat-hub-dev-eus-001`, `vnet-plat-app-dev-eus-001` | [modules/network](../modules/network/) | Free (peering traffic is billed per GB, near zero here) |
 | Environment | Key Vault and its audit log | `kv-plat-dev-eus<suffix>` | [modules/key-vault](../modules/key-vault/) | Fractions of a cent per 10,000 operations |
 | Environment (prod only) | `CanNotDelete` lock on each resource group | `cannot-delete` | [modules/resource-locks](../modules/resource-locks/) | Free |
@@ -195,7 +195,7 @@ flowchart TD
 | Azure | Policy: allowed locations, no public IPs on NICs, required tags | Changes from any source (portal, CLI, pipeline) that break the rules |
 | Azure | Budget alerts to subscription Owners | A forgotten paid resource running for a month |
 | Azure | Activity log alerts to subscription Owners | A role granted, a guardrail removed, a vault deleted or an NSG opened without anyone noticing |
-| Azure | Log volume alert at 80% of the dev workspace's daily cap | The cap being hit and audit logs dropped without anyone noticing |
+| Azure | Log volume alert at 80% of each workspace's daily cap | The cap being hit and audit logs dropped without anyone noticing |
 | Azure | Defender plans pinned to Free in code | A paid Defender plan switched on by hand and billed per resource |
 | After upload | Smoke test of the live site against `staticwebapp.config.json` | A deploy that leaves the site down, drops or weakens a security header, or loses the custom 404 page while the pipeline stays green |
 | After apply | Daily drift check | Portal changes going unnoticed until the next unrelated plan |
@@ -231,6 +231,7 @@ Each significant choice has its own record in [decisions/](decisions/README.md):
 - [0023](decisions/0023-branch-ruleset-as-code.md) Protect main with a repository ruleset managed in code
 - [0024](decisions/0024-delete-locks-on-prod.md) Delete locks on prod resource groups, managed by Terraform
 - [0025](decisions/0025-log-volume-alert.md) Warn before the Log Analytics daily cap drops logs
+- [0026](decisions/0026-shared-action-group-lookup.md) prod finds dev's action group by name instead of creating its own
 
 ## Lessons learned while building
 
@@ -240,7 +241,7 @@ Each significant choice has its own record in [decisions/](decisions/README.md):
 
 ## Known limits and next steps
 
-- The pipeline deploys dev only. prod is planned and applied locally until a prod stage is added (see [ROADMAP.md](../ROADMAP.md)).
+- prod depends on dev: it is deployed only after dev passes (ADR 0020), and its log volume alert sends through dev's action group (ADR 0026). A prod in another region or subscription would need its own action group.
 - Plan and apply use the same identity. A stricter setup gives plan a read-only identity (noted in ADR 0005).
 - The Key Vault private endpoint is supported but off to stay free. The vault firewall still denies by default.
 - Tag policies are in audit mode until Policy > Compliance shows only expected exceptions.

@@ -33,6 +33,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Promote dev to prod in the deploy pipeline (extension) | Done |
 | Delete locks on prod resource groups (extension) | Done |
 | Log volume alert before the daily cap (extension) | Done |
+| Log volume alert in prod through dev's action group (extension) | Done |
 
 ## Repository layout
 
@@ -203,7 +204,7 @@ Drift is when Azure no longer matches the code, usually because someone changed 
 
 ## Log volume alert
 
-Each Log Analytics workspace has a daily cap that keeps the month inside the free 5 GB, but Azure drops logs without telling anyone once it is reached. In dev, a log search alert in [modules/log-analytics](modules/log-analytics/) checks the last 24 hours of billable data every hour and emails subscription Owners above 80% of the cap. It is the only alert here that costs money, about $0.50 a month, and `log_volume_alert_enabled = false` turns it off. See [ADR 0025](docs/decisions/0025-log-volume-alert.md).
+Each Log Analytics workspace has a daily cap that keeps the month inside the free 5 GB, but Azure drops logs without telling anyone once it is reached. In each environment, a log search alert in [modules/log-analytics](modules/log-analytics/) checks the last 24 hours of billable data every hour and emails subscription Owners above 80% of the cap. It is the only alert here that costs money, about $0.50 a month per environment, and `log_volume_alert_enabled = false` turns it off. prod does not create a second action group: it finds dev's by name with a read-only data source (`alerts_owner_environment = "dev"`), so dev stays the only owner and no resource ID is written in a tfvars file. See [ADR 0025](docs/decisions/0025-log-volume-alert.md) and [ADR 0026](docs/decisions/0026-shared-action-group-lookup.md).
 
 ## Defender for Cloud
 

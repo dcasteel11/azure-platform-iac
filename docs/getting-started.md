@@ -99,7 +99,7 @@ Every prod apply now waits for you to approve it. dev applies without waiting, a
 2. `check Azure settings` and `dev / terraform plan` run. Open the run and read the **Terraform plan: dev** summary. A first plan creates about 40 resources: resource groups, budget, workspace, network, Key Vault, policy assignments and the Static Web App. Nothing should be destroyed. See [Reading a plan](runbook.md#reading-a-plan).
 3. `dev / terraform apply` starts on its own in the `dev` environment (no approval unless you set `dev_reviewers`).
 4. The apply takes a few minutes, then `dev / deploy site` uploads the sample site, prints its URL and smoke tests it.
-5. Only if all of dev passed, prod starts: read **Terraform plan: prod** (fewer resources, because the budget, policy, alerts and Defender settings are owned by dev), then approve `prod / terraform apply`: click **Review deployments**, tick `production`, **Approve and deploy**. prod gets its own site URL.
+5. Only if all of dev passed, prod starts: read **Terraform plan: prod** (fewer resources, because the budget, policy, alerts and Defender settings are owned by dev; prod's log volume alert reuses dev's action group, which is why dev always goes first), then approve `prod / terraform apply`: click **Review deployments**, tick `production`, **Approve and deploy**. prod gets its own site URL.
 
 If a step fails, the [pipeline failures table](runbook.md#pipeline-failures) lists the common errors and fixes.
 

@@ -33,9 +33,12 @@ activity_log_enabled = false
 # 0.10 + 0.05 = 0.15 GB a day for both together.
 log_analytics_daily_quota_gb = 0.05
 
-# Off: the action group it emails is in dev's state (alerts_enabled = false
-# below), and a second rule would cost another $0.50 a month. See ADR 0025.
-log_volume_alert_enabled = false
+# Email Owners when a day of prod's billable logs passes 80% of its cap, like
+# dev (step 24). prod's cap is half of dev's, so it is the one more likely to
+# fill up. About $0.50 a month for this rule; set to false to save it.
+# The email goes through dev's action group (see alerts_owner_environment
+# below), so dev must be applied first. See ADR 0026.
+log_volume_alert_enabled = true
 
 # Hub-and-spoke network (step 8). Same shape as dev, different ranges, so the
 # two environments could be peered later without overlapping.
@@ -69,7 +72,10 @@ key_vault_private_endpoint_enabled   = false
 policy_enabled = false
 
 # Owned by dev (see dev.tfvars). A second set would send every email twice.
-alerts_enabled = false
+# prod's own alerts (the log volume alert above) look up dev's action group
+# by name and send to it, so the same people get them.
+alerts_enabled           = false
+alerts_owner_environment = "dev"
 
 # Defender for Cloud plans are per subscription and owned by dev.
 defender_free_tier_enabled = false

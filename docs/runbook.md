@@ -194,9 +194,9 @@ For a large planned change that would send many emails, add `enabled = false` to
 
 ### Log volume email
 
-An `alert-log-volume-...` email means the dev workspace took in more than 80% of its daily cap in the last 24 hours. At 100% Azure drops new logs, including the Key Vault audit log, until the workspace's daily reset hour.
+An `alert-log-volume-...` email means a workspace took in more than 80% of its daily cap in the last 24 hours. The alert name ends in the workspace name, so `alert-log-volume-log-plat-prod-eus-001` is prod. Both environments send through dev's action group, so the email looks the same; read the name. At 100% Azure drops new logs, including the Key Vault audit log, until the workspace's daily reset hour.
 
-1. Portal > the workspace `log-plat-dev-eus-001` > **Logs**, find the table that grew:
+1. Portal > the workspace named in the alert (for example `log-plat-dev-eus-001`) > **Logs**, find the table that grew:
 
    ```kusto
    Usage
@@ -212,7 +212,7 @@ An `alert-log-volume-...` email means the dev workspace took in more than 80% of
    | where TimeGenerated > ago(2d) and Detail contains "OverQuota"
    ```
 
-3. Fix the source, not the cap: for NSG logs, set `network_diagnostics_enabled = false` in dev.tfvars until you know why they grew. Raise `log_analytics_daily_quota_gb` only if dev and prod together stay at or below 0.15.
+3. Fix the source, not the cap: for NSG logs, set `network_diagnostics_enabled = false` in that environment's tfvars until you know why they grew. Raise `log_analytics_daily_quota_gb` only if dev and prod together stay at or below 0.15.
 4. A second email says the alert is resolved once the 24 hour total is back under the threshold.
 
 ### Defender plan changed
@@ -236,6 +236,7 @@ The first apply of the defender module sends one such email per plan (11). That 
 | `MissingSubscriptionRegistration` | `terraform apply` | The subscription is not registered for a service. Add the namespace to `resource_providers_to_register` in [providers.tf](../providers.tf) and to `PROVIDER_NAMESPACES` in [terraform-environment.yml](../.github/workflows/terraform-environment.yml) (registered by the [shared init action](../.github/actions/terraform-azure-init/README.md)) |
 | `RequestDisallowedByPolicy` | `terraform apply` | Azure Policy blocked the request: a region outside the allowed list, or a public IP on a NIC. Fix the code; do not remove the policy to get past it |
 | Pull request stuck on *Expected - Waiting for status to be reported* | Pull request checks | A required check in the `protect-main` ruleset has no matching job, usually because a job in `ci.yml` was renamed. Put the new name in `required_status_checks` in [github/](../github/README.md#branch-protection-on-main) and apply (the `terraform test` in CI catches this on the pull request that renames the job) |
+| `action group "ag-plat-dev-eus-001" ... was not found` | `prod / terraform plan` | prod's log volume alert sends through dev's action group, which prod looks up by name ([ADR 0026](decisions/0026-shared-action-group-lookup.md)). dev has not been applied yet, or its alerts were turned off. Apply dev first (the [first deploy](getting-started.md#6-first-deploy) does), then re-run. Never create a second action group in prod to get past it |
 | `deploy site` says there is no site to deploy | `deploy site` | `static_web_app_enabled` is false, or the first apply has not run yet |
 | `Smoke test failed after 8 rounds` | `deploy site` / `smoke test` | The live site does not match `app/staticwebapp.config.json`. The run summary table names the failing check. A header `FAIL` usually means a typo or a JSON mistake in the config; fix it and merge, the next deploy re-uploads. If every check fails with HTTP `000`, the site is unreachable: check the app in the portal and [Azure status](https://azure.status.microsoft/). See [scripts/README.md](../scripts/README.md) |
 
@@ -256,7 +257,7 @@ The lock is a lease on the state blob, so the portal shows the blob as **Leased*
 Removes everything Terraform created, for example to stop all costs after a demo. The bootstrap resources are removed last, separately. **Local.**
 
 1. Stop the pipelines from putting things back: Actions > **drift** > **...** > **Disable workflow**, and do not merge anything to `main` until you are done.
-2. Destroy prod first, then dev. dev owns the subscription guardrails (budget, policy, activity log), so they stay in place until the end.
+2. Destroy prod first, then dev. dev owns the subscription guardrails (budget, policy, activity log), so they stay in place until the end, and it owns the action group that prod's log volume alert sends to.
 
    ```bash
    # prod

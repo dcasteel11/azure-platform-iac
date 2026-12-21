@@ -89,7 +89,7 @@ module "log_analytics" {
   # is hit and logs are dropped. Costs about $0.50 a month per environment, so
   # it has its own switch (see tfvars). Step 25 turned it on in prod too, using
   # dev's action group (see local.alerts_action_group_id below). ADR 0025, 0026.
-  volume_alert = var.log_volume_alert_enabled ? {
+  volume_alert = var.log_volume_alert_enabled && local.alerts_action_group_found ? {
     action_group_id = local.alerts_action_group_id
     percent         = var.log_volume_alert_percent
   } : null
@@ -120,24 +120,50 @@ module "alerts_owner_naming" {
   resource_group_purposes = ["core"]
 }
 
-# Read at plan time. If dev has not been applied yet, the plan fails with
-# "action group ... was not found": apply dev first (the deploy pipeline
-# always does, see docs/runbook.md).
-data "azurerm_monitor_action_group" "alerts_owner" {
+# azurerm_resources searches the subscription and returns a list, which is
+# empty when nothing matches. The more obvious azurerm_monitor_action_group
+# data source fails the whole plan instead when the action group does not
+# exist yet (prod planned before dev's first apply). The search is by name and
+# type; the resource group is matched in the locals below.
+data "azurerm_resources" "alerts_owner_action_group" {
   count = var.alerts_owner_environment != "" ? 1 : 0
 
-  name                = module.alerts_owner_naming[0].names.action_group
-  resource_group_name = module.alerts_owner_naming[0].resource_group_names["core"]
+  type = "Microsoft.Insights/actionGroups"
+  name = module.alerts_owner_naming[0].names.action_group
 }
 
 locals {
+  # IDs of the owner environment's action group: one item when it exists,
+  # none before dev's first apply. Azure is not consistent about upper and
+  # lower case in IDs, so compare in lower case.
+  alerts_owner_action_group_ids = var.alerts_owner_environment == "" ? [] : [
+    for match in data.azurerm_resources.alerts_owner_action_group[0].resources : match.id
+    if strcontains(lower(match.id), lower("/resourceGroups/${module.alerts_owner_naming[0].resource_group_names["core"]}/"))
+  ]
+
+  # Known at plan time in both environments, so it can decide whether the
+  # alert is created. (The action group ID itself is not known in dev until
+  # dev's own action group has been created.)
+  alerts_action_group_found = var.alerts_enabled || length(local.alerts_owner_action_group_ids) > 0
+
   # This environment's own action group if it creates one (dev), otherwise
-  # the owner environment's (prod), otherwise null (no alert needs one).
+  # the owner environment's (prod), otherwise null (no alert is created).
   alerts_action_group_id = (
     var.alerts_enabled ? module.alerts[0].action_group_id :
-    var.alerts_owner_environment != "" ? data.azurerm_monitor_action_group.alerts_owner[0].id :
+    length(local.alerts_owner_action_group_ids) > 0 ? local.alerts_owner_action_group_ids[0] :
     null
   )
+}
+
+# A check block reports a warning in the plan without failing it. When prod
+# wants the alert but dev's action group is not there yet, the plan still
+# works, leaves the alert out and says why. The next prod plan after dev's
+# apply adds it (the daily drift check reports that as a planned change).
+check "log_volume_alert_action_group" {
+  assert {
+    condition     = !var.log_volume_alert_enabled || local.alerts_action_group_found
+    error_message = "log_volume_alert_enabled is true, but the action group of the \"${var.alerts_owner_environment}\" environment was not found, so the log volume alert is left out of this plan. Apply ${var.alerts_owner_environment} first (its alerts_enabled must be true), then plan again."
+  }
 }
 
 # Step 8: hub-and-spoke networking.

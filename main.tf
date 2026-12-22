@@ -84,6 +84,86 @@ module "log_analytics" {
   # environment with activity_log_enabled = true creates it (dev, see tfvars).
   activity_log_enabled = var.activity_log_enabled
   subscription_id      = data.azurerm_subscription.current.id
+
+  # Step 24 (extension): email the step 14 action group before the daily cap
+  # is hit and logs are dropped. Costs about $0.50 a month per environment, so
+  # it has its own switch (see tfvars). Step 25 turned it on in prod too, using
+  # dev's action group (see local.alerts_action_group_id below). ADR 0025, 0026.
+  volume_alert = var.log_volume_alert_enabled && local.alerts_action_group_found ? {
+    action_group_id = local.alerts_action_group_id
+    percent         = var.log_volume_alert_percent
+  } : null
+}
+
+# Step 25 (extension): one action group, shared by every environment.
+# The action group belongs to the environment that owns the alerts (dev, step
+# 14). prod does not create a second one, which would mean a second set of
+# subscription-wide alerts and every email twice. Instead prod finds dev's
+# action group with a data source, which only reads: it never creates,
+# changes or deletes anything, and dev's state stays the only owner.
+#
+# The name comes from the same naming module, called with dev's environment
+# name, so it cannot drift from what dev created. No resource ID (which holds
+# the subscription ID) is ever written in a tfvars file. See ADR 0026.
+module "alerts_owner_naming" {
+  source = "./modules/naming"
+  count  = var.alerts_owner_environment != "" ? 1 : 0
+
+  workload      = var.workload
+  environment   = var.alerts_owner_environment
+  location      = var.location
+  instance      = var.instance
+  unique_suffix = local.unique_suffix
+  owner         = var.owner
+  cost_center   = var.cost_center
+
+  resource_group_purposes = ["core"]
+}
+
+# azurerm_resources searches the subscription and returns a list, which is
+# empty when nothing matches. The more obvious azurerm_monitor_action_group
+# data source fails the whole plan instead when the action group does not
+# exist yet (prod planned before dev's first apply). The search is by name and
+# type; the resource group is matched in the locals below.
+data "azurerm_resources" "alerts_owner_action_group" {
+  count = var.alerts_owner_environment != "" ? 1 : 0
+
+  type = "Microsoft.Insights/actionGroups"
+  name = module.alerts_owner_naming[0].names.action_group
+}
+
+locals {
+  # IDs of the owner environment's action group: one item when it exists,
+  # none before dev's first apply. Azure is not consistent about upper and
+  # lower case in IDs, so compare in lower case.
+  alerts_owner_action_group_ids = var.alerts_owner_environment == "" ? [] : [
+    for match in data.azurerm_resources.alerts_owner_action_group[0].resources : match.id
+    if strcontains(lower(match.id), lower("/resourceGroups/${module.alerts_owner_naming[0].resource_group_names["core"]}/"))
+  ]
+
+  # Known at plan time in both environments, so it can decide whether the
+  # alert is created. (The action group ID itself is not known in dev until
+  # dev's own action group has been created.)
+  alerts_action_group_found = var.alerts_enabled || length(local.alerts_owner_action_group_ids) > 0
+
+  # This environment's own action group if it creates one (dev), otherwise
+  # the owner environment's (prod), otherwise null (no alert is created).
+  alerts_action_group_id = (
+    var.alerts_enabled ? module.alerts[0].action_group_id :
+    length(local.alerts_owner_action_group_ids) > 0 ? local.alerts_owner_action_group_ids[0] :
+    null
+  )
+}
+
+# A check block reports a warning in the plan without failing it. When prod
+# wants the alert but dev's action group is not there yet, the plan still
+# works, leaves the alert out and says why. The next prod plan after dev's
+# apply adds it (the daily drift check reports that as a planned change).
+check "log_volume_alert_action_group" {
+  assert {
+    condition     = !var.log_volume_alert_enabled || local.alerts_action_group_found
+    error_message = "log_volume_alert_enabled is true, but the action group of the \"${var.alerts_owner_environment}\" environment was not found, so the log volume alert is left out of this plan. Apply ${var.alerts_owner_environment} first (its alerts_enabled must be true), then plan again."
+  }
 }
 
 # Step 8: hub-and-spoke networking.
@@ -209,4 +289,65 @@ module "static_web_app" {
   tags                = module.naming.tags
 
   depends_on = [module.policy]
+}
+
+# Step 14 (first extension after the roadmap): security and service health
+# alerts. Emails subscription Owners within minutes when a role is granted or
+# removed, a policy assignment is deleted or exempted, a Key Vault is deleted,
+# an NSG rule changes, or Azure reports an outage or security advisory. The
+# alerts watch the whole subscription, so, like the budget and policy, only
+# one environment owns them (dev, see tfvars). Extra recipients reuse the
+# budget's optional addresses (the BUDGET_ALERT_EMAILS secret).
+# Activity log alerts are free, and the first 1,000 emails a month are free.
+# See modules/alerts/README.md and ADR 0015.
+module "alerts" {
+  source = "./modules/alerts"
+  count  = var.alerts_enabled ? 1 : 0
+
+  resource_group_name = module.resource_groups.names["core"]
+  subscription_id     = data.azurerm_subscription.current.id
+  action_group_name   = module.naming.names.action_group
+  name_suffix         = join("-", [var.workload, var.environment, module.naming.location_short, var.instance])
+  contact_emails      = var.budget_contact_emails
+  tags                = module.naming.tags
+}
+
+# Step 15 (extension): Microsoft Defender for Cloud, free tier.
+# Every Defender plan is written in code with tier "Free". The free tier
+# (Foundational CSPM) gives a secure score and security recommendations at no
+# cost. A paid plan switched on in the portal is billed per resource, so here
+# it becomes drift: the daily drift check reports it, the next approved apply
+# sets it back to Free, and the step 14 alerts email Owners when any plan
+# changes. Plans are set per subscription, so only dev owns them (see tfvars).
+# See modules/defender/README.md and ADR 0016.
+module "defender" {
+  source = "./modules/defender"
+  count  = var.defender_free_tier_enabled ? 1 : 0
+}
+
+# Step 23 (extension): delete locks on resource groups.
+# A CanNotDelete lock on each of this environment's resource groups, so nobody
+# can delete the group or anything in it (portal, CLI or a leaked Contributor
+# token) without first removing the lock, which Contributor cannot do. prod
+# turns it on (see tfvars); dev stays unlocked so the lab is easy to rebuild.
+#
+# depends_on lists every module that puts resources in these groups. That
+# makes Terraform create the locks last, after everything else in an apply,
+# and remove them first in a destroy, so "terraform destroy" works in one
+# step. The pipeline needs an extra role for this (Microsoft.Authorization/
+# locks/*), which bootstrap/bootstrap.sh adds as a small custom role.
+# Locks are free. See modules/resource-locks/README.md and ADR 0024.
+module "resource_locks" {
+  source = "./modules/resource-locks"
+  count  = var.resource_group_locks_enabled ? 1 : 0
+
+  scopes = module.resource_groups.ids
+
+  depends_on = [
+    module.log_analytics,
+    module.network,
+    module.key_vault,
+    module.static_web_app,
+    module.alerts,
+  ]
 }

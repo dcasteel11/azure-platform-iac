@@ -1,13 +1,20 @@
 # -----------------------------------------------------------------------------
 # Drift detection: does Azure still match the code on main?
 #
-# Once a day this runs "terraform plan -detailed-exitcode" for dev with the
-# same login, state and inputs as deploy.yml. The exit code tells the story:
+# Once a day this runs "terraform plan -detailed-exitcode" for every
+# environment (dev and prod, one matrix job each) with the same login, state
+# and inputs as the deploy pipeline. The exit code tells the story:
 #
 #   0  no changes   Azure matches main. Any open drift issue is closed.
 #   1  error        The job fails, and GitHub emails you about the failed run.
 #   2  changes      Drift. An issue labelled "drift" is opened (or, if one is
 #                   already open, a comment is added to it).
+#
+# Each environment has its own issue, told apart by its title ("Drift
+# detected in prod"). A clean prod run closes only the prod issue, so dev
+# drift stays visible until dev is clean too. An environment with nothing in
+# its state yet (prod before its first apply) is skipped with a notice
+# instead of reporting every resource as missing. See ADR 0021.
 #
 # Two different things show up as changes, and the issue lists them apart:
 #   - "Changed outside Terraform": someone edited a resource in the portal or
@@ -22,8 +29,15 @@
 # never attribute values. The full plan is in the run log, where GitHub masks
 # secret values such as the subscription ID.
 #
-# Like deploy.yml, it skips with a notice until the Azure secrets and state
-# variables are set, so forks stay green.
+# A second job, "live site check", runs scripts/smoke-test.sh against the
+# deployed Static Web App every day too. The deploy pipeline only tests the
+# site right after an upload; this catches a site that breaks between deploys
+# (a header removed in the portal, the app deleted, a platform change). It
+# opens one issue labelled "site" on failure and closes it on the next pass,
+# the same pattern as the drift issue, also once per environment. See ADR 0018.
+#
+# Like deploy.yml, both jobs skip with a notice until the Azure secrets and
+# state variables are set, so forks stay green.
 # -----------------------------------------------------------------------------
 name: drift
 
@@ -36,7 +50,7 @@ on:
   workflow_dispatch:
 
 # id-token: write   log in to Azure with OIDC (subject ref:refs/heads/main)
-# issues: write     open, comment on and close drift issues
+# issues: write     open, comment on and close drift and site issues
 permissions:
   contents: read
   id-token: write
@@ -49,15 +63,17 @@ concurrency:
   group: drift
   cancel-in-progress: false
 
-# Keep these in step with deploy.yml. If an input differs (for example the Key
-# Vault role assignments), the plan would report changes that are not drift.
+# Keep these in step with terraform-environment.yml (called by deploy.yml).
+# The install, login and init steps are shared through
+# .github/actions/terraform-azure-init, but these values are not. If an input
+# differs (for example the Key Vault role assignments), the plan would report
+# changes that are not drift. The per-environment values (tfvars file, state
+# key) are set on each job from the matrix, because a workflow-level env
+# cannot read the matrix.
 env:
   TF_VERSION: "1.9.8"
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "false"
-  TFVARS_FILE: "environments/dev.tfvars"
-  STATE_KEY: "platform.dev.tfstate"
-  ENVIRONMENT_NAME: "dev"
   ARM_USE_OIDC: "true"
   ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
   ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -88,41 +104,66 @@ jobs:
           fi
 
   drift:
-    name: terraform drift check
+    name: terraform drift check (${{ matrix.environment }})
     needs: check
     if: needs.check.outputs.configured == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # One job per environment, run side by side. They use different state
+    # blobs, so they never wait on each other's lock. fail-fast: false keeps
+    # prod's check running when dev's fails, and the other way round.
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [dev, prod]
+    # Same names as terraform-environment.yml uses for the same environment.
+    env:
+      ENVIRONMENT_NAME: ${{ matrix.environment }}
+      TFVARS_FILE: environments/${{ matrix.environment }}.tfvars
+      STATE_KEY: platform.${{ matrix.environment }}.tfstate
+      ISSUE_TITLE: Drift detected in ${{ matrix.environment }}
     steps:
       - uses: actions/checkout@v7
 
-      - uses: hashicorp/setup-terraform@v4
+      # Same install, OIDC login and init as deploy.yml, from the shared
+      # action. The state access check stays on (a missing role fails with a
+      # readable error). No provider registration: this job only reads.
+      - name: terraform azure init
+        uses: ./.github/actions/terraform-azure-init
         with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
-
-      # Fails fast with a readable AADSTS error if the federated credential
-      # for the main branch is missing or wrong.
-      - name: azure login (OIDC)
-        uses: azure/login@v2
-        with:
+          terraform-version: ${{ env.TF_VERSION }}
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          state-container: ${{ vars.TFSTATE_CONTAINER }}
+          state-key: ${{ env.STATE_KEY }}
 
-      - name: terraform init
-        timeout-minutes: 4
-        run: >-
-          terraform init
-          -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}"
-          -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
-          -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}"
-          -backend-config="key=${{ env.STATE_KEY }}"
+      # An empty state means this environment was never applied (prod waits
+      # for dev to pass first). Planning it would list every resource as
+      # "create", which is not drift, so skip with a notice. A real error
+      # here (for example no access to the state) still fails the job.
+      - name: check state
+        id: state
+        run: |
+          if ! resources="$(terraform state list)"; then
+            echo "::error::Could not read the ${ENVIRONMENT_NAME} state. See the log above."
+            exit 1
+          fi
+          if [ -z "$resources" ]; then
+            echo "::notice::${ENVIRONMENT_NAME} has nothing in its state yet (${STATE_KEY}), so there is nothing to compare. The drift check starts after its first apply."
+            echo "## ${ENVIRONMENT_NAME}: not deployed yet, drift check skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deployed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       # Plan takes the state lock for a moment. If an apply holds it, wait up
       # to 10 minutes instead of failing.
       - name: terraform plan
         id: plan
+        if: steps.state.outputs.deployed == 'true'
         run: |
           set +e
           terraform plan -var-file="$TFVARS_FILE" -lock-timeout=10m -detailed-exitcode -no-color -out=tfplan
@@ -186,7 +227,10 @@ jobs:
 
           cat drift-report.md >> "$GITHUB_STEP_SUMMARY"
 
-      # One open issue at a time: comment on it if it exists, else open one.
+      # One open issue per environment: comment on it if it exists, else
+      # open one. The exact title tells dev's issue from prod's, and matches
+      # the title this workflow used before it checked prod, so an issue
+      # opened then is still found.
       - name: open or update drift issue
         if: steps.plan.outputs.drift == 'true'
         env:
@@ -194,17 +238,19 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh label create drift --color D93F0B --description "Azure differs from the code on main" --force
-          issue="$(gh issue list --label drift --state open --limit 1 --json number --jq '.[0].number // empty')"
+          issue="$(gh issue list --label drift --state open --limit 100 --json number,title \
+            --jq "[.[] | select(.title == \"${ISSUE_TITLE}\")][0].number // empty")"
           if [ -n "$issue" ]; then
             gh issue comment "$issue" --body-file drift-report.md
-            echo "::warning::Drift still present. Updated issue #$issue."
+            echo "::warning::Drift still present in ${ENVIRONMENT_NAME}. Updated issue #$issue."
           else
-            gh issue create --title "Drift detected in ${ENVIRONMENT_NAME}" --label drift --body-file drift-report.md
-            echo "::warning::Drift detected. Opened a drift issue."
+            gh issue create --title "$ISSUE_TITLE" --label drift --body-file drift-report.md
+            echo "::warning::Drift detected in ${ENVIRONMENT_NAME}. Opened a drift issue."
           fi
 
-      # Clean run: close any drift issue left open, so the issue list shows
-      # only drift that still exists.
+      # Clean run: close this environment's drift issue if one is open, so
+      # the issue list shows only drift that still exists. Other
+      # environments' issues are left alone.
       - name: close drift issue
         if: steps.plan.outputs.drift == 'false'
         env:
@@ -212,7 +258,134 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           echo "## No drift: ${ENVIRONMENT_NAME} in Azure matches main." >> "$GITHUB_STEP_SUMMARY"
-          for issue in $(gh issue list --label drift --state open --json number --jq '.[].number'); do
+          for issue in $(gh issue list --label drift --state open --limit 100 --json number,title \
+            --jq ".[] | select(.title == \"${ISSUE_TITLE}\") | .number"); do
             gh issue close "$issue" --comment "The drift check on ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} found no changes. Closing."
             echo "Closed drift issue #$issue."
+          done
+
+  # Daily check of the live site, independent of the drift job: a failed plan
+  # must not hide a broken site, and the other way round.
+  site:
+    name: live site check (${{ matrix.environment }})
+    needs: check
+    if: needs.check.outputs.configured == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One job per environment, run side by side. They use different state
+    # blobs, so they never wait on each other's lock. fail-fast: false keeps
+    # prod's check running when dev's fails, and the other way round.
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [dev, prod]
+    # Same names as terraform-environment.yml uses for the same environment.
+    env:
+      ENVIRONMENT_NAME: ${{ matrix.environment }}
+      TFVARS_FILE: environments/${{ matrix.environment }}.tfvars
+      STATE_KEY: platform.${{ matrix.environment }}.tfstate
+      ISSUE_TITLE: Live site check failed in ${{ matrix.environment }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Real backend, only to read the site URL from state. Nothing is planned
+      # or changed, so this job never waits for the state lock.
+      - name: terraform azure init
+        uses: ./.github/actions/terraform-azure-init
+        with:
+          terraform-version: ${{ env.TF_VERSION }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+          state-container: ${{ vars.TFSTATE_CONTAINER }}
+          state-key: ${{ env.STATE_KEY }}
+          check-state-access: "false"
+
+      - name: read site URL
+        id: app
+        run: |
+          url="$(terraform output -json static_web_app_url 2>/dev/null | jq -r '. // empty' || true)"
+          if [ -z "$url" ]; then
+            echo "::notice::No static_web_app_url in state (static_web_app_enabled is false, or nothing is deployed yet), so there is no site to check."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "url=$url" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The same checks as after a deploy. Fewer, shorter rounds than the
+      # deploy run (nothing was just uploaded, so there is no edge propagation
+      # to wait for), but still a retry so one network blip is not an issue.
+      # The result table is written to a file first so it can also go into
+      # the issue, then copied to the run page.
+      - name: smoke test
+        id: smoke
+        if: steps.app.outputs.found == 'true'
+        env:
+          SITE_URL: ${{ steps.app.outputs.url }}
+          SMOKE_ATTEMPTS: "3"
+          SMOKE_WAIT: "20"
+        run: |
+          set +e
+          GITHUB_STEP_SUMMARY="$PWD/site-results.md" scripts/smoke-test.sh "$SITE_URL" app/staticwebapp.config.json
+          code=$?
+          set -e
+          cat site-results.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          if [ "$code" -eq 2 ]; then
+            echo "::error::The smoke test could not start (usage or config error). See the log above."
+            exit 1
+          fi
+          echo "healthy=$([ "$code" -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      # One open issue at a time, like the drift issue. Only public data goes
+      # in: the site URL is public by design, and the table lists checks and
+      # HTTP results, no IDs or secrets.
+      - name: open or update site issue
+        if: steps.smoke.outputs.healthy == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            echo "The daily check found that the live **${ENVIRONMENT_NAME}** site does not pass the smoke test."
+            echo
+            cat site-results.md 2>/dev/null || echo "(No result table was written. See the run log.)"
+            echo
+            echo "### What to do"
+            echo
+            echo "1. Open the [run log](${run_url}) and look at the FAIL lines in the **smoke test** step."
+            echo "2. If a header or page is wrong, re-run the **deploy** workflow on \`main\`: the \`deploy site\` job uploads app/ again and re-tests."
+            echo "3. If the whole site is down (connection errors on every check), look at the Static Web App and Service Health in the Azure portal."
+            echo "4. If \`app/staticwebapp.config.json\` changed in a merge still waiting for approval in the deploy workflow, this is expected until it is applied."
+            echo
+            echo "This issue closes itself on the first passing check. See docs/decisions/0018-daily-live-site-check.md."
+          } > site-issue.md
+
+          gh label create site --color B60205 --description "The live site failed the daily smoke test" --force
+          # Found by exact title, one issue per environment (see the drift job).
+          issue="$(gh issue list --label site --state open --limit 100 --json number,title \
+            --jq "[.[] | select(.title == \"${ISSUE_TITLE}\")][0].number // empty")"
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body-file site-issue.md
+            echo "::warning::${ENVIRONMENT_NAME} site still failing. Updated issue #$issue."
+          else
+            gh issue create --title "$ISSUE_TITLE" --label site --body-file site-issue.md
+            echo "::warning::${ENVIRONMENT_NAME} site check failed. Opened a site issue."
+          fi
+          # Fail the job too, so the run shows red and GitHub sends its email.
+          exit 1
+
+      - name: close site issue
+        if: steps.smoke.outputs.healthy == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for issue in $(gh issue list --label site --state open --limit 100 --json number,title \
+            --jq ".[] | select(.title == \"${ISSUE_TITLE}\") | .number"); do
+            gh issue close "$issue" --comment "The live site check on ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} passed. Closing."
+            echo "Closed site issue #$issue."
           done

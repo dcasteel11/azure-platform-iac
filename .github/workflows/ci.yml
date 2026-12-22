@@ -51,11 +51,19 @@ jobs:
       - name: terraform validate
         run: terraform validate
 
-      # Runs the unit tests in every module that has a tests folder.
-      # The tests use "command = plan" only, so no Azure credentials are needed.
+      # github/ is a separate Terraform root (GitHub environments as code,
+      # ADR 0022), so the root validate above does not cover it.
+      - name: terraform validate (github)
+        run: |
+          terraform -chdir=github init -backend=false -input=false
+          terraform -chdir=github validate
+
+      # Runs the unit tests in every module that has a tests folder, and in
+      # the github/ root. The tests use "command = plan" with mock providers
+      # only, so no Azure or GitHub credentials are needed.
       - name: terraform test
         run: |
-          for tests in modules/*/tests; do
+          for tests in modules/*/tests github/tests; do
             dir="${tests%/tests}"
             echo "::group::terraform test $dir"
             terraform -chdir="$dir" init -backend=false -input=false
@@ -88,15 +96,111 @@ jobs:
   checkov:
     name: checkov
     runs-on: ubuntu-latest
+    # security-events: write is only for uploading the results to the
+    # repository's Security tab (code scanning). Every other job stays
+    # read-only.
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v7
 
-      # Security and compliance scan of the Terraform code.
-      # soft_fail reports findings without failing the build while the
-      # platform is being built out. Tighten this once the baseline is clean.
-      - uses: bridgecrewio/checkov-action@v12
+      - uses: actions/setup-python@v6
         with:
-          directory: .
-          framework: terraform,github_actions
-          soft_fail: true
-          quiet: true
+          python-version: "3.12"
+
+      # The version is pinned in .github/tools/requirements.txt, so new
+      # checks only arrive through a Dependabot pull request, never overnight.
+      - name: install checkov
+        run: pip install -r .github/tools/requirements.txt
+
+      # Security and compliance scan of the Terraform code and the workflows.
+      # Settings are in .checkov.yaml (the same file a local `checkov` reads).
+      # This is a gate: any failed check fails the job and blocks the merge.
+      # An accepted finding is skipped in the code, on its one resource, with
+      # a reason. See docs/decisions/0027-checkov-blocking-gate.md.
+      # Run it locally with: checkov
+      - name: checkov
+        run: checkov --output cli --output sarif --output-file-path console,results.sarif
+
+      # Checkov puts the skipped checks in the SARIF too, marked as
+      # suppressed, but code scanning opens an alert for each of them anyway
+      # (176 for the Defender skips alone). Drop them before the upload, so
+      # the Security tab only shows real findings. The accepted ones stay
+      # listed in the code: grep -rn "checkov:skip" .
+      - name: drop skipped checks from the SARIF
+        if: always() && hashFiles('results.sarif') != ''
+        run: |
+          jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' \
+            results.sarif > results.filtered.sarif
+          mv results.filtered.sarif results.sarif
+          jq '[.runs[].results[]] | length' results.sarif | xargs echo "findings uploaded:"
+
+      # Findings also appear under Security > Code scanning and as annotations
+      # on the pull request. Runs even when the scan failed, because that is
+      # when the annotations are useful. Skipped on pull requests from forks,
+      # whose token cannot write security events.
+      - name: upload results to code scanning
+        if: >-
+          always() &&
+          hashFiles('results.sarif') != '' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif
+          category: checkov
+
+  docs:
+    name: docs links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Checks every Markdown file: relative links must point to a file that
+      # exists, and #anchors to a heading that exists. --offline skips
+      # external URLs, so the check needs no network and never fails because
+      # a third-party site is slow. See ADR 0014.
+      # Run it locally with: lychee --offline --include-fragments './**/*.md'
+      - name: check links
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --include-fragments --no-progress './**/*.md'
+          fail: true
+
+  scripts:
+    name: smoke test script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # shellcheck catches quoting and error-handling mistakes in the shell
+      # scripts. It is preinstalled on GitHub's Ubuntu runners.
+      - name: shellcheck
+        run: shellcheck scripts/*.sh scripts/tests/*.sh
+
+      # Runs scripts/smoke-test.sh against a local fake of the Static Web App
+      # (scripts/tests/fake_site.py): it must pass on a correct site and fail
+      # on a missing header, a wrong header value, the wrong 404 page and a
+      # site that is down. No Azure needed.
+      # Run it locally with: scripts/tests/test-smoke-test.sh
+      - name: smoke test tests
+        run: scripts/tests/test-smoke-test.sh
+
+  workflows:
+    name: workflow lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # actionlint checks every workflow: expression syntax, job and step
+      # references, and the shell in each run: block (through shellcheck,
+      # preinstalled on the runner). It also reads the local composite action
+      # and fails if a workflow passes an input it does not define or leaves
+      # out a required one. Pinned to a release so the rules only change when
+      # we bump it.
+      # Run it locally with: actionlint
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color

@@ -41,7 +41,7 @@ variable "retention_in_days" {
 }
 
 variable "daily_quota_gb" {
-  description = "Hard cap on ingestion per day, in GB. Ingestion stops for the rest of the day when it is reached. -1 means no cap. The default 0.15 keeps a month under the free 5 GB."
+  description = "Hard cap on ingestion per day, in GB. Ingestion stops until the workspace's daily reset hour when it is reached. -1 means no cap. The default 0.15 keeps a month under the free 5 GB."
   type        = number
   default     = 0.15
 
@@ -96,4 +96,20 @@ variable "workspace_audit_enabled" {
   description = "Send the workspace's own audit log (who queried what) to itself."
   type        = bool
   default     = true
+}
+
+variable "volume_alert" {
+  description = "Email an action group when the billable data of the last 24 hours passes this percentage of daily_quota_gb. null (the default) creates no alert. One log search alert rule, about $0.50 a month."
+  type = object({
+    action_group_id = string
+    percent         = optional(number, 80)
+  })
+  default = null
+
+  validation {
+    # Under 10 it would fire on a normal day. At 100 the logs are already
+    # being dropped, so the warning would come too late.
+    condition     = var.volume_alert == null || try(var.volume_alert.percent >= 10 && var.volume_alert.percent <= 95, false)
+    error_message = "volume_alert.percent must be between 10 and 95."
+  }
 }

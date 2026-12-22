@@ -87,9 +87,26 @@ variable "log_analytics_retention_days" {
 }
 
 variable "log_analytics_daily_quota_gb" {
-  description = "Daily ingestion cap for the workspace, in GB. 0.15 keeps a month inside the free 5 GB. -1 removes the cap."
+  description = "Daily ingestion cap for the workspace, in GB. The free 5 GB a month is shared by every workspace in the billing account, so the caps of all environments together should stay at or below 0.15 (see environments/*.tfvars). -1 removes the cap."
   type        = number
   default     = 0.15
+}
+
+variable "log_volume_alert_enabled" {
+  description = "Email the alerts action group when a day of billable logs nears log_analytics_daily_quota_gb. Needs an action group: alerts_enabled = true in this environment, or alerts_owner_environment set to the environment that has it. About $0.50 a month."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.log_volume_alert_enabled || var.alerts_enabled || var.alerts_owner_environment != ""
+    error_message = "log_volume_alert_enabled needs an action group to email: set alerts_enabled = true, or set alerts_owner_environment to the environment that owns the alerts (for example \"dev\")."
+  }
+}
+
+variable "log_volume_alert_percent" {
+  description = "Percentage of the daily cap that triggers the log volume alert (10 to 95)."
+  type        = number
+  default     = 80
 }
 
 variable "activity_log_enabled" {
@@ -218,4 +235,38 @@ variable "static_web_app_sku" {
   description = "Static Web App plan: Free ($0) or Standard (paid). Keep Free for this lab."
   type        = string
   default     = "Free"
+}
+
+variable "alerts_enabled" {
+  description = "Create the security and service health alerts (an action group and activity log alerts on the subscription). They cover the whole subscription, so only one environment should own them (dev in this lab)."
+  type        = bool
+  default     = true
+}
+
+variable "alerts_owner_environment" {
+  description = "For an environment with alerts_enabled = false: the environment that owns the alerts (for example \"dev\"). Its action group is looked up by name, so this environment's own alerts (the log volume alert) can email the same people. That environment must use the same workload, location and instance, and must be applied first. Empty means none."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.alerts_owner_environment == "" || !var.alerts_enabled
+    error_message = "alerts_owner_environment is only for an environment that does not create its own alerts. With alerts_enabled = true, leave it empty."
+  }
+
+  validation {
+    condition     = var.alerts_owner_environment != var.environment
+    error_message = "alerts_owner_environment must name another environment, not this one."
+  }
+}
+
+variable "defender_free_tier_enabled" {
+  description = "Manage the Microsoft Defender for Cloud plans in code, each pinned to the Free tier, so a paid plan switched on by hand shows up as drift and is reverted by the next apply. The plans cover the whole subscription, so only one environment should own them (dev in this lab)."
+  type        = bool
+  default     = true
+}
+
+variable "resource_group_locks_enabled" {
+  description = "Put a CanNotDelete lock on every resource group of this environment. Deletes and replacements inside the groups then fail until the lock is lifted (see docs/runbook.md). The pipeline identity needs the lock role from bootstrap/bootstrap.sh."
+  type        = bool
+  default     = false
 }

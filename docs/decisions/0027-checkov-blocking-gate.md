@@ -21,7 +21,7 @@ The action `bridgecrewio/checkov-action` also installs the latest Checkov on eve
 - **Pinned version** in [.github/tools/requirements.txt](../../.github/tools/requirements.txt), installed with pip instead of the action. Dependabot (`pip`, `/.github/tools`) opens a pull request for each release, so new checks show up on that pull request, where they can be fixed or skipped before they reach `main`.
 - **Skips live in the code**, on the one resource they are about, as `#checkov:skip=<ID>:<reason>`, never as a global `skip-check` list. A global skip would also hide the check on every resource written later. The 16 Defender check IDs are skipped on `azurerm_security_center_subscription_pricing.this` only.
 - **Fix rather than skip** when the finding is real: `terraform-environment.yml` now declares `contents: read` and `id-token: write` at the top.
-- **Results in code scanning.** The job also writes SARIF and uploads it to Security > Code scanning (category `checkov`), which adds annotations on pull requests and keeps a history. Skipped checks appear there as suppressed, with their reason. Only this job gets `security-events: write`; uploads are skipped on pull requests from forks.
+- **Results in code scanning.** The job also writes SARIF and uploads it to Security > Code scanning (category `checkov`), which adds annotations on pull requests and keeps a history. Skipped checks are removed from the SARIF before the upload: Checkov marks them as suppressed, but the first upload showed code scanning opening an alert for each one anyway (176), which would bury real findings. The accepted risks are listed in the code instead. Only this job gets `security-events: write`; uploads are skipped on pull requests from forks.
 
 ## Consequences
 

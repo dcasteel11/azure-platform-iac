@@ -123,6 +123,19 @@ jobs:
       - name: checkov
         run: checkov --output cli --output sarif --output-file-path console,results.sarif
 
+      # Checkov puts the skipped checks in the SARIF too, marked as
+      # suppressed, but code scanning opens an alert for each of them anyway
+      # (176 for the Defender skips alone). Drop them before the upload, so
+      # the Security tab only shows real findings. The accepted ones stay
+      # listed in the code: grep -rn "checkov:skip" .
+      - name: drop skipped checks from the SARIF
+        if: always() && hashFiles('results.sarif') != ''
+        run: |
+          jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' \
+            results.sarif > results.filtered.sarif
+          mv results.filtered.sarif results.sarif
+          jq '[.runs[].results[]] | length' results.sarif | xargs echo "findings uploaded:"
+
       # Findings also appear under Security > Code scanning and as annotations
       # on the pull request. Runs even when the scan failed, because that is
       # when the annotations are useful. Skipped on pull requests from forks,

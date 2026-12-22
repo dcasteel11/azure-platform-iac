@@ -34,6 +34,7 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 | Delete locks on prod resource groups (extension) | Done |
 | Log volume alert before the daily cap (extension) | Done |
 | Log volume alert in prod through dev's action group (extension) | Done |
+| Checkov as a blocking security gate (extension) | Done |
 
 ## Repository layout
 
@@ -45,7 +46,9 @@ The platform grows one step at a time. See [ROADMAP.md](ROADMAP.md) for what is 
 │   ├── workflows/deploy.yml # plan dev and prod on PR; on main promote dev, then prod (OIDC, no secrets)
 │   ├── workflows/terraform-environment.yml # reusable: plan, approved apply, site upload for one environment
 │   ├── workflows/drift.yml  # daily: read-only plan and live site check of dev and prod, one issue per check and environment
-│   └── dependabot.yml     # weekly updates for Actions and the azurerm provider
+│   ├── tools/requirements.txt # pinned Checkov version for CI and local runs
+│   └── dependabot.yml     # weekly updates for Actions, the azurerm provider and Checkov
+├── .checkov.yaml          # Checkov settings, read by CI and by a local `checkov`
 ├── bootstrap/             # one-time script: state storage and GitHub OIDC identity
 ├── github/                # GitHub environments and main branch ruleset as code, run by hand, unit tests
 ├── app/                   # sample site uploaded to the Static Web App by the pipeline
@@ -153,7 +156,7 @@ To deploy to your own Azure subscription, follow [docs/getting-started.md](docs/
 | `terraform validate` | Syntax, type and reference errors | Yes |
 | `terraform test` | Module behaviour (names, tags, budget alerts, validation rules) | Yes |
 | TFLint | Unused code, deprecated syntax, invalid Azure SKUs | Yes |
-| Checkov | Security misconfigurations | No (soft fail while building out) |
+| Checkov (pinned, settings in [.checkov.yaml](.checkov.yaml)) | Security misconfigurations in Terraform and workflows; results also in Security > Code scanning. Accepted findings are skipped in code with a reason ([ADR 0027](docs/decisions/0027-checkov-blocking-gate.md)) | Yes |
 | lychee (offline) | Broken relative links and `#anchors` in Markdown | Yes |
 | shellcheck and smoke test tests | Shell mistakes in `scripts/`; a smoke test that would not notice a broken site | Yes |
 | actionlint | Workflow syntax and expressions, shell in `run:` blocks, inputs passed to the shared init action | Yes |

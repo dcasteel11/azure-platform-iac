@@ -1,0 +1,10 @@
+# Pinned version of Checkov, the security scanner in the ci.yml "checkov" job.
+#
+# Pinned so the set of checks only changes when we choose: a new Checkov
+# release adds checks, and an unpinned scanner could turn main red overnight
+# with no code change. Dependabot (pip, /.github/tools) opens a pull request
+# for each new release, and any new finding shows up on that pull request.
+#
+# Install the same version locally with:
+#   pip install -r .github/tools/requirements.txt
+checkov==3.4.15

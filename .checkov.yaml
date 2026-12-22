@@ -1,0 +1,36 @@
+# -----------------------------------------------------------------------------
+# Checkov settings, shared by CI and your own computer.
+#
+# Checkov reads this file by itself when you run it from the repository root,
+# so a plain `checkov` locally does the same scan as the `checkov` job in
+# .github/workflows/ci.yml. See docs/decisions/0027-checkov-blocking-gate.md.
+#
+# The scan BLOCKS a merge on any failed check (no soft-fail). A finding that
+# is accepted on purpose is skipped in the code, on the one resource it is
+# about, with a reason:
+#
+#   resource "azurerm_key_vault" "this" {
+#     #checkov:skip=CKV_AZURE_110:Purge protection is set per environment
+#
+# Never add a check ID to a skip list here: that would hide it for every
+# resource, including ones written later.
+# -----------------------------------------------------------------------------
+
+# Scan the whole repository: Terraform (root, modules and github/) and the
+# GitHub Actions workflows.
+directory:
+  - .
+framework:
+  - terraform
+  - github_actions
+
+# Only the local modules are scanned. Nothing here uses a registry module, so
+# there is nothing external to download.
+download-external-modules: false
+
+# Show failed checks only, one line of code context each.
+compact: true
+quiet: true
+
+# Exit with an error on any failed check. This is the gate.
+soft-fail: false

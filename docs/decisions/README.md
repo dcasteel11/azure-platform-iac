@@ -32,6 +32,7 @@ An ADR captures one significant decision: the context, what was decided, and the
 | [0024](0024-delete-locks-on-prod.md) | Delete locks on prod resource groups, managed by Terraform | Accepted |
 | [0025](0025-log-volume-alert.md) | Warn before the Log Analytics daily cap drops logs | Accepted |
 | [0026](0026-shared-action-group-lookup.md) | prod finds dev's action group by name instead of creating its own | Accepted |
+| [0027](0027-checkov-blocking-gate.md) | Checkov blocks merges, with pinned checks and reasoned skips | Accepted |
 
 ## Template
 

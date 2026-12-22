@@ -14,3 +14,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+
+  # Checkov, pinned in .github/tools/requirements.txt (ADR 0027). Each new
+  # release arrives as a pull request, and any check it adds runs there first.
+  - package-ecosystem: pip
+    directory: /.github/tools
+    schedule:
+      interval: weekly

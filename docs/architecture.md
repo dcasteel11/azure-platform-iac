@@ -134,7 +134,7 @@ Entra ID only accepts a token whose subject exactly matches one federated creden
 
 | Workflow | Trigger | Touches Azure | What it does |
 |----------|---------|---------------|--------------|
-| [ci.yml](../.github/workflows/ci.yml) | Every push to `main` and every pull request | No | `terraform fmt -check`, `validate`, `terraform test` for every module, TFLint, Checkov (soft fail), and a Markdown link check of the docs |
+| [ci.yml](../.github/workflows/ci.yml) | Every push to `main` and every pull request | No | `terraform fmt -check`, `validate`, `terraform test` for every module, TFLint, Checkov (blocking, results in code scanning, [ADR 0027](decisions/0027-checkov-blocking-gate.md)), and a Markdown link check of the docs |
 | [deploy.yml](../.github/workflows/deploy.yml) | Pull requests, push to `main`, manual | Yes (OIDC) | Plan dev and prod on pull requests. On `main`: for dev, plan, save the plan, apply that saved plan in the `dev` environment, upload [app/](../app/) and smoke test; then the same for prod, only if every dev job passed, waiting for approval in `production`. The steps live in the reusable [terraform-environment.yml](../.github/workflows/terraform-environment.yml) |
 | [drift.yml](../.github/workflows/drift.yml) | Daily at 07:23 UTC, manual | Yes, read only | `terraform plan -detailed-exitcode` of dev and prod (a matrix job each). Opens or comments on one issue per environment labelled `drift`, closes it on the first clean run; an environment with an empty state is skipped. A second job runs the site smoke test per environment and does the same with an issue labelled `site` |
 

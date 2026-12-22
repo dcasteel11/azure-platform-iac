@@ -24,6 +24,14 @@
 # -----------------------------------------------------------------------------
 name: terraform environment
 
+# The most this workflow's jobs may use. A called workflow can never get more
+# than its caller grants (deploy.yml grants exactly these two), but writing
+# them here means the limit holds even if a caller grants more, and Checkov
+# (CKV2_GHA_1) can see it. id-token: write is only for the OIDC login.
+permissions:
+  contents: read
+  id-token: write
+
 on:
   workflow_call:
     inputs:

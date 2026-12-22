@@ -96,18 +96,47 @@ jobs:
   checkov:
     name: checkov
     runs-on: ubuntu-latest
+    # security-events: write is only for uploading the results to the
+    # repository's Security tab (code scanning). Every other job stays
+    # read-only.
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v7
 
-      # Security and compliance scan of the Terraform code.
-      # soft_fail reports findings without failing the build while the
-      # platform is being built out. Tighten this once the baseline is clean.
-      - uses: bridgecrewio/checkov-action@v12
+      - uses: actions/setup-python@v6
         with:
-          directory: .
-          framework: terraform,github_actions
-          soft_fail: true
-          quiet: true
+          python-version: "3.12"
+
+      # The version is pinned in .github/tools/requirements.txt, so new
+      # checks only arrive through a Dependabot pull request, never overnight.
+      - name: install checkov
+        run: pip install -r .github/tools/requirements.txt
+
+      # Security and compliance scan of the Terraform code and the workflows.
+      # Settings are in .checkov.yaml (the same file a local `checkov` reads).
+      # This is a gate: any failed check fails the job and blocks the merge.
+      # An accepted finding is skipped in the code, on its one resource, with
+      # a reason. See docs/decisions/0027-checkov-blocking-gate.md.
+      # Run it locally with: checkov
+      - name: checkov
+        run: checkov --output cli --output sarif --output-file-path console,results.sarif
+
+      # Findings also appear under Security > Code scanning and as annotations
+      # on the pull request. Runs even when the scan failed, because that is
+      # when the annotations are useful. Skipped on pull requests from forks,
+      # whose token cannot write security events.
+      - name: upload results to code scanning
+        if: >-
+          always() &&
+          hashFiles('results.sarif') != '' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif
+          category: checkov
 
   docs:
     name: docs links

@@ -37,3 +37,6 @@ terraform.rc
 .idea/
 .vscode/
 *.swp
+
+# Checkov SARIF report written by the ci.yml checkov job (or a local run)
+results.sarif

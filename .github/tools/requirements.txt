@@ -7,4 +7,4 @@
 #
 # Install the same version locally with:
 #   pip install -r .github/tools/requirements.txt
-checkov==3.4.15
+checkov==3.4.18

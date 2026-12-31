@@ -76,7 +76,7 @@ runs:
     # federated credential does not match, this fails fast with a clear AADSTS
     # error instead of Terraform waiting silently at "Initializing the backend".
     - name: azure login (OIDC)
-      uses: azure/login@v2
+      uses: azure/login@v3
       with:
         client-id: ${{ inputs.client-id }}
         tenant-id: ${{ inputs.tenant-id }}
